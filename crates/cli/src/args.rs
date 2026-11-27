@@ -3,6 +3,7 @@
 //! Boilerplate example: use the shape, keep the completions, overhaul for
 //! correctness in the application.
 
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
@@ -42,12 +43,12 @@ pub(crate) enum Format {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Add two numbers
-    Add {
-        /// First number
-        a: u64,
-        /// Second number
-        b: u64,
+    /// Start the HTTP server
+    Serve {
+        /// Host to listen on
+        host: Option<Ipv4Addr>,
+        /// Port
+        port: Option<u16>,
     },
     /// Push to a remote
     Push {

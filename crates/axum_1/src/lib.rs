@@ -8,7 +8,9 @@
 //! `service`.
 
 mod domain;
+mod server;
 mod service;
 
 pub use crate::domain::Sum;
 pub use crate::service::add;
+pub use server::{ServerError, serve};
