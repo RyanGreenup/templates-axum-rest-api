@@ -1,31 +1,66 @@
 //! The `/users` routes.
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
-use axum::routing::get;
-use axum::{Json, Router};
 use serde::Deserialize;
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use super::domain::{User, UserId, UserName};
 use super::service::Users;
-use crate::http::{ApiError, ApiJson, ApiPath};
+use crate::http::{ApiError, ApiJson, ApiPath, ErrorBody};
+
+/// The tag that groups the `/users` operations in the OpenAPI document.
+const TAG: &str = "users";
 
 /// The body of `POST /users`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateUser {
     name: UserName,
 }
 
 /// The `/users` routes, on an empty user registry.
-pub(crate) fn routes() -> Router {
-    Router::new()
-        .route("/users", get(list).post(create))
-        .route("/users/{id}", get(find))
+///
+/// Each handler is registered once, and that gives both its route and its
+/// OpenAPI path. A route cannot exist without its description.
+pub(crate) fn routes() -> OpenApiRouter {
+    OpenApiRouter::new()
+        .routes(routes!(list, create))
+        .routes(routes!(find))
         .with_state(Users::default())
 }
 
+/// Create a user.
+#[utoipa::path(
+    post,
+    path = "/users",
+    tag = TAG,
+    operation_id = "create_user",
+    request_body = CreateUser,
+    responses(
+        (
+            status = CREATED,
+            description = "The user was created.",
+            body = User,
+            headers(("Location" = String, description = "The path of the new user.")),
+        ),
+        (status = BAD_REQUEST, description = "The body is not valid JSON.", body = ErrorBody),
+        (
+            status = UNSUPPORTED_MEDIA_TYPE,
+            description = "The content type is not `application/json`.",
+            body = ErrorBody,
+        ),
+        (
+            status = UNPROCESSABLE_ENTITY,
+            description = "The JSON has an unknown field or an invalid name.",
+            body = ErrorBody,
+        ),
+    ),
+)]
 async fn create(
     State(users): State<Users>,
     ApiJson(body): ApiJson<CreateUser>,
@@ -39,10 +74,31 @@ async fn create(
     )
 }
 
+/// List the users, oldest first.
+#[utoipa::path(
+    get,
+    path = "/users",
+    tag = TAG,
+    operation_id = "list_users",
+    responses((status = OK, description = "Every user, oldest first.", body = [User])),
+)]
 async fn list(State(users): State<Users>) -> Json<Vec<User>> {
     Json(users.list())
 }
 
+/// Return one user.
+#[utoipa::path(
+    get,
+    path = "/users/{id}",
+    tag = TAG,
+    operation_id = "find_user",
+    params(("id" = UserId, Path, description = "The id of the user.")),
+    responses(
+        (status = OK, description = "The user with that id.", body = User),
+        (status = BAD_REQUEST, description = "The id is not a UUID.", body = ErrorBody),
+        (status = NOT_FOUND, description = "No user has that id.", body = ErrorBody),
+    ),
+)]
 async fn find(
     State(users): State<Users>,
     ApiPath(id): ApiPath<UserId>,
@@ -58,6 +114,20 @@ mod tests {
 
     use super::*;
     use crate::test_support::{get_path, post_json, send};
+
+    /// The routes as a plain router, without the OpenAPI document.
+    fn routes() -> axum::Router {
+        super::routes().into()
+    }
+
+    #[test]
+    fn the_schema_of_a_name_has_the_length_limit_of_the_domain() {
+        let api = serde_json::to_value(super::routes().into_openapi()).unwrap();
+        assert_eq!(
+            api["components"]["schemas"]["UserName"]["maxLength"],
+            json!(UserName::MAX_CHARS)
+        );
+    }
 
     #[tokio::test]
     async fn a_new_registry_lists_no_users() {

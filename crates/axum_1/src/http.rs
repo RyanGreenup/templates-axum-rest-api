@@ -5,7 +5,7 @@
 mod error;
 mod extract;
 
-pub(crate) use self::error::ApiError;
+pub(crate) use self::error::{ApiError, ErrorBody};
 pub(crate) use self::extract::{ApiJson, ApiPath};
 
 pub(crate) async fn route_not_found() -> ApiError {

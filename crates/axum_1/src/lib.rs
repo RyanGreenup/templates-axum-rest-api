@@ -5,13 +5,16 @@
 //! - `GET /users`: return a JSON list of users, oldest first.
 //! - `POST /users`: create a user.
 //! - `GET /users/{id}`: return one user.
+//! - `GET /openapi.json`: return the OpenAPI document that describes the routes above.
 //!
 //! [`app`] returns that API as a plain axum `Router`, as in the axum examples. How it is served
 //! is not decided here: the `cli` crate hands the router to `http_server::serve`, which adds the
 //! limits, the probes and the graceful shutdown.
 //!
 //! Each feature is a module that exposes only its routes, and holds its own `domain`, `service`
-//! and `adapter` layers. `http` holds what the features share.
+//! and `adapter` layers. `http` holds what the features share. A feature returns its routes as
+//! an `OpenApiRouter`, which carries the OpenAPI description of each route next to the route.
+//! `openapi` serves the descriptions of all features as one document.
 //!
 //! # Examples
 //!
@@ -20,16 +23,21 @@
 //! ```
 
 mod http;
+mod openapi;
 #[cfg(test)]
 mod test_support;
 mod users;
 
 use axum::Router;
+use utoipa_axum::router::OpenApiRouter;
 
 /// The whole API, with an empty user registry.
 pub fn app() -> Router {
-    Router::new()
+    let (routes, document) = OpenApiRouter::with_openapi(openapi::base())
         .merge(users::routes())
+        .split_for_parts();
+    routes
+        .merge(openapi::route(document))
         .fallback(http::route_not_found)
 }
 
@@ -64,5 +72,35 @@ mod tests {
             .unwrap();
         let reply = send(&app(), request).await;
         assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn the_openapi_document_describes_every_route() {
+        let reply = get_path(&app(), openapi::PATH).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(reply.body["openapi"].is_string());
+        assert_eq!(reply.body["info"]["title"], "axum-1");
+        assert!(reply.body["info"]["license"].is_null());
+
+        let paths = &reply.body["paths"];
+        assert_eq!(paths["/users"]["get"]["operationId"], "list_users");
+        assert_eq!(paths["/users"]["post"]["operationId"], "create_user");
+        assert_eq!(paths["/users/{id}"]["get"]["operationId"], "find_user");
+        assert_eq!(paths.as_object().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_openapi_document_holds_the_schemas_that_the_routes_name() {
+        let reply = get_path(&app(), openapi::PATH).await;
+        let schemas = &reply.body["components"]["schemas"];
+        for name in ["CreateUser", "ErrorBody", "User", "UserId", "UserName"] {
+            assert!(schemas[name].is_object(), "no schema for {name}");
+        }
+        assert_eq!(schemas["UserId"]["format"], "uuid");
+        assert_eq!(
+            reply.body["paths"]["/users"]["post"]["responses"]["201"]["content"]["application/json"]
+                ["schema"]["$ref"],
+            "#/components/schemas/User"
+        );
     }
 }

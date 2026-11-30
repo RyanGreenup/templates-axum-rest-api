@@ -9,6 +9,10 @@ publish.workspace = true
 axum.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+# `uuid` lets a schema describe a `Uuid` as a string with the `uuid` format.
+utoipa = { workspace = true, features = ["uuid"] }
+# Registers a handler as a route and as an OpenAPI path in one call.
+utoipa-axum.workspace = true
 # `serde` lets an id be a path parameter and a JSON field. `v7` ids sort by creation time.
 uuid = { workspace = true, features = ["serde", "v7"] }
 

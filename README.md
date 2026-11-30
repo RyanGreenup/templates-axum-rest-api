@@ -13,6 +13,12 @@ cargo run -- -v serve              # debug log on stderr
 
 The server prints its address to stdout and logs each request to stderr.
 
+`GET /openapi.json` returns the OpenAPI document of the API:
+
+```sh
+curl http://127.0.0.1:3000/openapi.json
+```
+
 ## Limits
 
 The listener has no TLS and expects a load balancer or proxy in front. TLS,

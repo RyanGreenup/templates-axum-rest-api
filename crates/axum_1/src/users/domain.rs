@@ -4,14 +4,19 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// Identifies one user.
 ///
 /// Wraps a version 7 UUID. Those sort by creation time, so a map keyed by
 /// `UserId` lists the users oldest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
+)]
 #[serde(transparent)]
+// Without this the doc comment above, written for this code, becomes the public description.
+#[schema(description = "Identifies one user. Ids sort by creation time.")]
 pub(crate) struct UserId(Uuid);
 
 impl UserId {
@@ -31,8 +36,14 @@ impl fmt::Display for UserId {
 ///
 /// The only way to build one is [`TryFrom<String>`], and serde deserializes
 /// through it. Code that holds a `UserName` does not check it again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(try_from = "String", into = "String")]
+// The schema cannot read `MAX_CHARS`. A test keeps the two numbers equal.
+#[schema(
+    description = "The name of a user. It must not be blank.",
+    min_length = 1,
+    max_length = 64
+)]
 pub(crate) struct UserName(String);
 
 impl UserName {
@@ -70,7 +81,7 @@ pub(crate) enum InvalidUserName {
 }
 
 /// A registered user.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct User {
     pub(crate) id: UserId,
     pub(crate) name: UserName,

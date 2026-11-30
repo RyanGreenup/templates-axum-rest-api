@@ -1,0 +1,3 @@
+# Names that the `doc_markdown` lint accepts in a doc comment without backticks.
+# `..` keeps the default list of clippy.
+doc-valid-idents = ["OpenAPI", ".."]
