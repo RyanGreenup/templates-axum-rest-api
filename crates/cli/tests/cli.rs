@@ -1,6 +1,8 @@
 //! End-to-end tests that run the compiled `axum-1` binary.
 
-use std::process::{Command, Output};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
 /// Name of the binary under test.
 const NAME: &str = "axum-1";
@@ -20,26 +22,138 @@ fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 
-#[test]
-fn add_prints_the_sum() {
-    let output = cli(&["add", "2", "3"]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), "5\n");
+/// A running `serve` command. Dropping it stops the process, also when the
+/// test panics.
+struct Serving {
+    child: Child,
+    /// Kept open: the server would fail to print to a closed pipe.
+    _stdout: BufReader<ChildStdout>,
+    /// The `host:port` of the API listener that the server printed.
+    authority: String,
+    /// The `host:port` of the probe listener that the server printed.
+    probe_authority: String,
+}
+
+impl Serving {
+    /// Starts the server on ports that the operating system selects and
+    /// waits until it prints its addresses.
+    fn start() -> Self {
+        let mut child = Command::new(BIN)
+            .args(["serve", "--port", "0", "--probe-port", "0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut printed = |prefix: &str| {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            line.trim()
+                .strip_prefix(prefix)
+                .unwrap_or_else(|| panic!("expected {prefix:?}, got {line:?}"))
+                .to_owned()
+        };
+        let authority = printed("listening on http://");
+        let probe_authority = printed("probes on http://");
+        Self {
+            child,
+            _stdout: stdout,
+            authority,
+            probe_authority,
+        }
+    }
+
+    /// Sends one HTTP/1.1 request to the API and returns the whole response.
+    fn request(&self, head: &str, body: &str) -> String {
+        Self::exchange(&self.authority, head, body)
+    }
+
+    /// Sends one `GET` to the probe listener and returns the whole response.
+    fn probe(&self, path: &str) -> String {
+        Self::exchange(&self.probe_authority, &format!("GET {path}"), "")
+    }
+
+    fn exchange(authority: &str, head: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect(authority).unwrap();
+        write!(
+            stream,
+            "{head} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            authority,
+            body.len()
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        // Both calls fail only if the process is already gone.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 #[test]
-fn add_prints_the_sum_as_json() {
-    let output = cli(&["add", "2", "3", "--format", "json"]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    let sum: axum_1::Sum = serde_json::from_str(&stdout(&output)).unwrap();
-    assert_eq!(sum, axum_1::add(2, 3));
+fn serve_answers_http_requests() {
+    let server = Serving::start();
+
+    let created = server.request("POST /users", r#"{"name":"Ada"}"#);
+    assert!(created.starts_with("HTTP/1.1 201 Created"), "{created}");
+
+    let listed = server.request("GET /users", "");
+    assert!(listed.starts_with("HTTP/1.1 200 OK"), "{listed}");
+    assert!(listed.contains(r#""name":"Ada""#), "{listed}");
 }
 
 #[test]
-fn add_rejects_a_non_number() {
-    let output = cli(&["add", "2", "three"]);
+fn serve_answers_probes_on_their_own_port() {
+    let server = Serving::start();
+    assert_ne!(server.authority, server.probe_authority);
+
+    let live = server.probe("/livez");
+    assert!(live.starts_with("HTTP/1.1 200 OK"), "{live}");
+    let ready = server.probe("/readyz");
+    assert!(ready.starts_with("HTTP/1.1 200 OK"), "{ready}");
+    let metrics = server.probe("/metrics");
+    assert!(
+        metrics.contains("axum_1_connections_limit 1000"),
+        "{metrics}"
+    );
+
+    let on_api = server.request("GET /livez", "");
+    assert!(on_api.starts_with("HTTP/1.1 404"), "{on_api}");
+}
+
+#[test]
+fn serve_fails_on_a_port_in_use() {
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let output = cli(&["serve", "--port", &port, "--probe-port", "0"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains(&format!("error: failed to listen on 127.0.0.1:{port}")),
+        "{stderr}"
+    );
+    assert!(stderr.contains("caused by:"), "{stderr}");
+}
+
+#[test]
+fn serve_rejects_a_port_that_is_not_a_number() {
+    let output = cli(&["serve", "--port", "http"]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains("invalid value 'three'"));
+    assert!(stderr(&output).contains("invalid value 'http'"));
+}
+
+#[test]
+fn serve_rejects_a_connection_limit_of_zero() {
+    let output = cli(&["serve", "--max-connections", "0"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("invalid value '0'"));
 }
 
 #[test]

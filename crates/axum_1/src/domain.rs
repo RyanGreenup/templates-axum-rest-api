@@ -1,26 +1,120 @@
-//! Data types that the library returns. The lowest layer: it imports no other layer.
+//! Data types of the user registry. The lowest layer: it imports no other layer.
+
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
 
-/// The two inputs of an addition with the resulting total.
+/// Identifies one user.
 ///
-/// The type derives the serde traits, so a caller can write it in any format
-/// that serde supports.
+/// Wraps a version 7 UUID. Those sort by creation time, so a map keyed by
+/// `UserId` lists the users oldest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct UserId(Uuid);
+
+impl UserId {
+    /// Returns a new id that sorts after every id this process made before.
+    pub(crate) fn generate() -> Self {
+        Self(Uuid::now_v7())
+    }
+}
+
+impl fmt::Display for UserId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A user name that passed validation.
 ///
-/// This is just an exemplar for Serde JSON.
-///
-/// # Examples
-///
-/// ```
-/// let sum = axum_1::add(2, 3);
-/// assert_eq!(serde_json::to_string(&sum).unwrap(), r#"{"left":2,"right":3,"total":5}"#);
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Sum {
-    /// First number.
-    pub left: u64,
-    /// Second number.
-    pub right: u64,
-    /// `left` plus `right`.
-    pub total: u64,
+/// The only way to build one is [`TryFrom<String>`], and serde deserializes
+/// through it. Code that holds a `UserName` does not check it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct UserName(String);
+
+impl UserName {
+    /// The largest number of characters in a name.
+    pub(crate) const MAX_CHARS: usize = 64;
+}
+
+impl TryFrom<String> for UserName {
+    type Error = InvalidUserName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if name.trim().is_empty() {
+            return Err(InvalidUserName::Blank);
+        }
+        if name.chars().count() > Self::MAX_CHARS {
+            return Err(InvalidUserName::TooLong);
+        }
+        Ok(Self(name))
+    }
+}
+
+impl From<UserName> for String {
+    fn from(name: UserName) -> Self {
+        name.0
+    }
+}
+
+/// The reason a string is not a [`UserName`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub(crate) enum InvalidUserName {
+    #[error("user name must not be blank")]
+    Blank,
+    #[error("user name must have at most {} characters", UserName::MAX_CHARS)]
+    TooLong,
+}
+
+/// A registered user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct User {
+    pub(crate) id: UserId,
+    pub(crate) name: UserName,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_keeps_its_text() {
+        let name = UserName::try_from("Ada Lovelace".to_owned()).unwrap();
+        assert_eq!(String::from(name), "Ada Lovelace");
+    }
+
+    #[test]
+    fn a_blank_name_is_rejected() {
+        for blank in ["", "   ", "\t\n"] {
+            assert_eq!(
+                UserName::try_from(blank.to_owned()),
+                Err(InvalidUserName::Blank)
+            );
+        }
+    }
+
+    #[test]
+    fn the_length_limit_counts_characters_not_bytes() {
+        let longest = "\u{e9}".repeat(UserName::MAX_CHARS);
+        assert!(UserName::try_from(longest.clone()).is_ok());
+        assert_eq!(
+            UserName::try_from(longest + "x"),
+            Err(InvalidUserName::TooLong)
+        );
+    }
+
+    #[test]
+    fn deserializing_a_name_validates_it() {
+        assert!(serde_json::from_str::<UserName>(r#""Ada""#).is_ok());
+        assert!(serde_json::from_str::<UserName>(r#""""#).is_err());
+    }
+
+    #[test]
+    fn ids_sort_in_the_order_they_were_made() {
+        let ids: Vec<UserId> = (0..100).map(|_| UserId::generate()).collect();
+        assert!(ids.is_sorted());
+    }
 }

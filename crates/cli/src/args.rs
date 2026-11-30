@@ -1,64 +1,28 @@
 //! Command line definition.
-//!
-//! Boilerplate example: use the shape, keep the completions, overhaul for
-//! correctness in the application.
 
-use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::{NonZeroUsize, ParseIntError};
+use std::time::Duration;
 
-use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use axum_1::Limits;
+use clap::{ArgAction, Args, Parser, Subcommand};
 use clap_complete::Shell;
-
-/// Environment variable that supplies `--token` when the flag is absent.
-const TOKEN_ENV: &str = "AXUM_1_TOKEN";
 
 #[derive(Debug, Parser)]
 #[command(version, about, arg_required_else_help = true)]
 pub(crate) struct Cli {
-    /// Example boolean flag shared by all subcommands
-    #[arg(short = 'C', long = "git-dir", global = true)]
-    pub(crate) git_dir: bool,
-
-    /// Increase verbosity (-v, -vv, -vvv)
+    /// Log more to stderr (-v for debug, -vv for trace)
     #[arg(short, long, action = ArgAction::Count, global = true)]
     pub(crate) verbose: u8,
-
-    /// API token, falls back to the environment when the flag is absent
-    #[arg(long, env = TOKEN_ENV, hide_env_values = true, global = true)]
-    pub(crate) token: Option<String>,
-
-    /// Output format
-    #[arg(long, value_enum, default_value_t = Format::Text, global = true)]
-    pub(crate) format: Format,
 
     #[command(subcommand)]
     pub(crate) command: Command,
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub(crate) enum Format {
-    Text,
-    Json,
-}
-
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Start the HTTP server
-    Serve {
-        /// Host to listen on
-        host: Option<Ipv4Addr>,
-        /// Port
-        port: Option<u16>,
-    },
-    /// Push to a remote
-    Push {
-        /// Directory to push
-        dir: PathBuf,
-
-        /// Suppress output
-        #[arg(short, long)]
-        quiet: bool,
-    },
+    /// Start the HTTP server and run it until Ctrl+C or SIGTERM
+    Serve(Serve),
     /// Print shell completions to stdout
     #[command(hide = true)]
     Completions {
@@ -67,14 +31,166 @@ pub(crate) enum Command {
     },
 }
 
+/// Each flag falls back to its environment variable, then to its default.
+#[derive(Debug, Args)]
+pub(crate) struct Serve {
+    /// Address to listen on
+    #[arg(long, env = "AXUM_1_HOST", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    host: IpAddr,
+
+    /// Port to listen on, 0 lets the operating system select one
+    #[arg(short, long, env = "AXUM_1_PORT", default_value_t = 3000)]
+    port: u16,
+
+    /// Port for /livez, /readyz and /metrics, on the same address. Keep it
+    /// away from clients
+    #[arg(long, env = "AXUM_1_PROBE_PORT", default_value_t = 3001)]
+    probe_port: u16,
+
+    /// Connections open at once, the rest wait in the queue of the socket
+    #[arg(
+        long,
+        env = "AXUM_1_MAX_CONNECTIONS",
+        value_name = "COUNT",
+        default_value = "1000"
+    )]
+    max_connections: NonZeroUsize,
+
+    /// Requests in progress at once on the whole server, one over it gets
+    /// a 503 at once
+    #[arg(
+        long,
+        env = "AXUM_1_MAX_REQUESTS",
+        value_name = "COUNT",
+        default_value = "500"
+    )]
+    max_requests: NonZeroUsize,
+
+    /// Connections that can wait in the queue of the socket, the kernel
+    /// lowers a larger number to its own maximum
+    #[arg(
+        long,
+        env = "AXUM_1_BACKLOG",
+        value_name = "COUNT",
+        default_value_t = 128
+    )]
+    backlog: u32,
+
+    /// Time to receive the headers of a request, and the longest idle time
+    /// of a keep-alive connection. Set it above the idle timeout of the proxy
+    #[arg(
+        long,
+        env = "AXUM_1_HEADER_READ_TIMEOUT",
+        value_name = "SECONDS",
+        value_parser = seconds,
+        default_value = "75"
+    )]
+    header_read_timeout: Duration,
+
+    /// Time a handler has to answer before the client gets a 503
+    #[arg(
+        long,
+        env = "AXUM_1_REQUEST_TIMEOUT",
+        value_name = "SECONDS",
+        value_parser = seconds,
+        default_value = "10"
+    )]
+    request_timeout: Duration,
+
+    /// Time the readiness probe fails before the server stops accepting,
+    /// 0 stops at once
+    #[arg(
+        long,
+        env = "AXUM_1_SHUTDOWN_DELAY",
+        value_name = "SECONDS",
+        value_parser = seconds,
+        default_value = "5"
+    )]
+    shutdown_delay: Duration,
+
+    /// Time open connections have to finish after the server stops accepting
+    #[arg(
+        long,
+        env = "AXUM_1_SHUTDOWN_TIMEOUT",
+        value_name = "SECONDS",
+        value_parser = seconds,
+        default_value = "20"
+    )]
+    shutdown_timeout: Duration,
+}
+
+impl Serve {
+    pub(crate) fn addr(&self) -> SocketAddr {
+        SocketAddr::new(self.host, self.port)
+    }
+
+    pub(crate) fn probe_addr(&self) -> SocketAddr {
+        SocketAddr::new(self.host, self.probe_port)
+    }
+
+    pub(crate) fn limits(&self) -> Limits {
+        Limits {
+            connections: self.max_connections,
+            requests: self.max_requests,
+            backlog: self.backlog,
+            header_read: self.header_read_timeout,
+            request: self.request_timeout,
+            shutdown_delay: self.shutdown_delay,
+            shutdown: self.shutdown_timeout,
+        }
+    }
+}
+
+fn seconds(text: &str) -> Result<Duration, ParseIntError> {
+    text.parse().map(Duration::from_secs)
+}
+
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
 
-    use super::Cli;
+    use super::*;
 
     #[test]
     fn verify_cli() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn the_flag_defaults_are_the_library_defaults() {
+        let cli = Cli::try_parse_from(["axum-1", "serve"]).unwrap();
+        let Command::Serve(serve) = cli.command else {
+            panic!("not the serve command");
+        };
+        assert_eq!(serve.limits(), Limits::default());
+    }
+
+    #[test]
+    fn the_limit_flags_set_the_limits() {
+        let cli = Cli::try_parse_from([
+            "axum-1",
+            "serve",
+            "--max-connections=7",
+            "--max-requests=6",
+            "--backlog=8",
+            "--shutdown-delay=4",
+            "--header-read-timeout=1",
+            "--request-timeout=2",
+            "--shutdown-timeout=3",
+        ])
+        .unwrap();
+        let Command::Serve(serve) = cli.command else {
+            panic!("not the serve command");
+        };
+        let expected = Limits {
+            connections: NonZeroUsize::new(7).unwrap(),
+            requests: NonZeroUsize::new(6).unwrap(),
+            backlog: 8,
+            header_read: Duration::from_secs(1),
+            request: Duration::from_secs(2),
+            shutdown_delay: Duration::from_secs(4),
+            shutdown: Duration::from_secs(3),
+        };
+        assert_eq!(serve.limits(), expected);
     }
 }

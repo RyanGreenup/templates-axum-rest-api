@@ -12,9 +12,11 @@ ignore = []
 
 [licenses]
 # Permissive licenses only. Most crates are dual MIT/Apache-2.0; Unicode-3.0
-# is needed by unicode-ident. Add a license here only when a dependency needs it.
+# is needed by unicode-ident and BSD-3-Clause by matchit, the router inside
+# axum. Add a license here only when a dependency needs it.
 allow = [
   "Apache-2.0",
+  "BSD-3-Clause",
   "MIT",
   "Unicode-3.0",
 ]
