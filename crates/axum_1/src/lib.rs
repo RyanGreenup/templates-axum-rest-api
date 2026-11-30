@@ -1,37 +1,68 @@
-//! Core library for `axum-1`: an HTTP service that keeps a registry of users.
+//! The `axum-1` application: an HTTP API that keeps a registry of users.
 //!
-//! All logic lives here so that it can be tested without a process boundary.
-//! The `cli` crate only parses arguments, owns the async runtime and prints.
+//! API:
 //!
-//! The modules are layers, from innermost to outermost:
+//! - `GET /users`: return a JSON list of users, oldest first.
+//! - `POST /users`: create a user.
+//! - `GET /users/{id}`: return one user.
 //!
-//! - `domain` holds the data types and their validation.
-//! - `service` holds the operations on them.
-//! - `adapter` exposes the operations over HTTP.
-//! - `app` binds a socket and runs the HTTP interface.
+//! [`app`] returns that API as a plain axum `Router`, as in the axum examples. How it is served
+//! is not decided here: the `cli` crate hands the router to `http_server::serve`, which adds the
+//! limits, the probes and the graceful shutdown.
 //!
-//! A layer imports its own layer or a lower one. `tests/architecture.rs` fails
-//! on an import that points up.
+//! Each feature is a module that exposes only its routes, and holds its own `domain`, `service`
+//! and `adapter` layers. `http` holds what the features share.
 //!
 //! # Examples
 //!
-//! ```no_run
-//! # async fn example() -> Result<(), axum_1::ServerError> {
-//! use axum_1::{Limits, Server, shutdown_signal};
-//!
-//! let api = ([127, 0, 0, 1], 3000).into();
-//! let probes = ([127, 0, 0, 1], 3001).into();
-//! let server = Server::bind(api, probes, Limits::default()).await?;
-//! println!("listening on http://{}", server.local_addr());
-//! println!("probes on http://{}", server.probe_addr());
-//! server.run(shutdown_signal()).await;
-//! # Ok(())
-//! # }
+//! ```
+//! let app: axum::Router = axum_1::app();
 //! ```
 
-mod adapter;
-mod app;
-mod domain;
-mod service;
+mod http;
+#[cfg(test)]
+mod test_support;
+mod users;
 
-pub use crate::app::{Limits, Server, ServerError, shutdown_signal};
+use axum::Router;
+
+/// The whole API, with an empty user registry.
+pub fn app() -> Router {
+    Router::new()
+        .merge(users::routes())
+        .fallback(http::route_not_found)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode};
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_support::{get_path, send};
+
+    #[tokio::test]
+    async fn the_app_serves_the_users() {
+        let reply = get_path(&app(), "/users").await;
+        assert_eq!(reply.status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_route_is_not_found_as_json() {
+        let reply = get_path(&app(), "/nope").await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        assert_eq!(reply.body, json!({ "error": "no route for this path" }));
+    }
+
+    #[tokio::test]
+    async fn a_wrong_method_is_not_allowed() {
+        let request = Request::builder()
+            .method(Method::DELETE)
+            .uri("/users")
+            .body(Body::empty())
+            .unwrap();
+        let reply = send(&app(), request).await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+}

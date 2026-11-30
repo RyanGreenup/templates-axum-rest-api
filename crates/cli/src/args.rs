@@ -4,9 +4,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::{NonZeroUsize, ParseIntError};
 use std::time::Duration;
 
-use axum_1::Limits;
 use clap::{ArgAction, Args, Parser, Subcommand};
 use clap_complete::Shell;
+use http_server::{Limits, SocketAddrs};
 
 #[derive(Debug, Parser)]
 #[command(version, about, arg_required_else_help = true)]
@@ -120,23 +120,22 @@ pub(crate) struct Serve {
 }
 
 impl Serve {
-    pub(crate) fn addr(&self) -> SocketAddr {
-        SocketAddr::new(self.host, self.port)
-    }
-
-    pub(crate) fn probe_addr(&self) -> SocketAddr {
-        SocketAddr::new(self.host, self.probe_port)
+    pub(crate) fn addrs(&self) -> SocketAddrs {
+        SocketAddrs {
+            api: SocketAddr::new(self.host, self.port),
+            probes: SocketAddr::new(self.host, self.probe_port),
+        }
     }
 
     pub(crate) fn limits(&self) -> Limits {
         Limits {
-            connections: self.max_connections,
-            requests: self.max_requests,
+            max_connections: self.max_connections,
+            max_requests: self.max_requests,
             backlog: self.backlog,
-            header_read: self.header_read_timeout,
-            request: self.request_timeout,
+            header_read_timeout: self.header_read_timeout,
+            request_timeout: self.request_timeout,
             shutdown_delay: self.shutdown_delay,
-            shutdown: self.shutdown_timeout,
+            shutdown_timeout: self.shutdown_timeout,
         }
     }
 }
@@ -183,14 +182,34 @@ mod tests {
             panic!("not the serve command");
         };
         let expected = Limits {
-            connections: NonZeroUsize::new(7).unwrap(),
-            requests: NonZeroUsize::new(6).unwrap(),
+            max_connections: NonZeroUsize::new(7).unwrap(),
+            max_requests: NonZeroUsize::new(6).unwrap(),
             backlog: 8,
-            header_read: Duration::from_secs(1),
-            request: Duration::from_secs(2),
+            header_read_timeout: Duration::from_secs(1),
+            request_timeout: Duration::from_secs(2),
             shutdown_delay: Duration::from_secs(4),
-            shutdown: Duration::from_secs(3),
+            shutdown_timeout: Duration::from_secs(3),
         };
         assert_eq!(serve.limits(), expected);
+    }
+
+    #[test]
+    fn the_probes_share_the_host_and_take_their_own_port() {
+        let cli = Cli::try_parse_from([
+            "axum-1",
+            "serve",
+            "--host=::1",
+            "--port=8000",
+            "--probe-port=9000",
+        ])
+        .unwrap();
+        let Command::Serve(serve) = cli.command else {
+            panic!("not the serve command");
+        };
+        let expected = SocketAddrs {
+            api: "[::1]:8000".parse().unwrap(),
+            probes: "[::1]:9000".parse().unwrap(),
+        };
+        assert_eq!(serve.addrs(), expected);
     }
 }

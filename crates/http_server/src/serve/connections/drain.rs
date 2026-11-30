@@ -5,10 +5,12 @@ use std::time::Duration;
 use hyper_util::server::graceful::{GracefulConnection, GracefulShutdown};
 use tokio::time::sleep;
 
-/// The graceful end of the connections of one listener.
+/// Tracks the open connections of one listener so that shutdown can close
+/// them and wait for them.
 ///
-/// When the drain starts, each connection finishes its request in progress
-/// and closes. A connection with no request in progress closes at once.
+/// When the drain starts, each connection finishes its request in progress and
+/// closes. A connection that doesn't have any requests in progress will close
+/// immediately.
 pub(super) struct Drain {
     graceful: GracefulShutdown,
 }
@@ -20,8 +22,9 @@ impl Drain {
         }
     }
 
-    /// Adds one connection that hyper serves. The result runs the
-    /// connection, and the drain waits for it until the result is dropped.
+    /// Takes the connection, so that only the tracked future can be run.
+    ///
+    /// The drain considers the connection as open until the result is dropped.
     pub(super) fn track<C: GracefulConnection>(
         &self,
         connection: C,
@@ -29,8 +32,11 @@ impl Drain {
         self.graceful.watch(connection)
     }
 
-    /// Tells every tracked connection to end, and returns when all of them
-    /// are closed or `limit` is over, whichever comes first.
+    /// Tells tracked connections to end, and returns when all of them are closed or
+    /// `limit` is over, whichever comes first.
+    ///
+    /// Connections still open when the limit ends keep running, the drain does not own the
+    /// connection tasks.
     pub(super) async fn finish_within(self, limit: Duration) {
         tokio::select! {
             () = self.graceful.shutdown() => tracing::info!("all connections closed"),

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use crate::domain::{User, UserId, UserName};
+use super::domain::{User, UserId, UserName};
 
 /// The registry of users. It lives in memory and is lost when the process stops.
 ///

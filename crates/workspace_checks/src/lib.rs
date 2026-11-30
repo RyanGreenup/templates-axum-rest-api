@@ -9,13 +9,15 @@
 //! through a macro expansion. Split the layers into crates when you need the
 //! compiler to enforce the direction.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
 use walkdir::WalkDir;
 
 /// Layers from innermost to outermost. A module may import its own layer or a lower one.
+///
+/// A layer is a module with one of these names, at the crate root or inside a feature module
+/// such as `users::domain`.
 pub const RANK: &[(&str, u8)] = &[("domain", 0), ("service", 1), ("adapter", 2), ("app", 3)];
 
 /// Panics with every path under `src` that reaches a higher layer.
@@ -42,14 +44,17 @@ pub fn upward_imports(src: &Path) -> Vec<String> {
         if path.extension().is_none_or(|ext| ext != "rs") {
             continue;
         }
-        let Some((from, depth)) = module_of(src, path) else {
+        let Some(file_module) = module_of(src, path) else {
+            continue;
+        };
+        let Some(from) = layer_of(&file_module) else {
             continue;
         };
         let source = fs::read_to_string(path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         let lines: Vec<&str> = source.lines().collect();
-        for (line, name) in root_references(&tokens(&source), depth) {
-            if rank(name).is_some_and(|to| from < to) {
+        for (line, target) in crate_paths(&tokens(&source), &file_module) {
+            if layer_of(&target).is_some_and(|to| from < to) {
                 bad.push(format!(
                     "{}:{line}: {}",
                     path.display(),
@@ -102,12 +107,18 @@ fn tokens(source: &str) -> Vec<(usize, Token<'_>)> {
     found
 }
 
-/// Lists the top-level modules that the tokens name, each with its line number.
+/// A module path from the crate root, such as `["users", "adapter"]`.
+type ModulePath<'a> = Vec<&'a str>;
+
+/// Lists every path that starts at `crate::` or `super::`, written from the crate root, each with
+/// the line number of its first segment after that start.
 ///
-/// A path names a top-level module when it starts with `crate::`, or with as
-/// many `super::` as the file has modules above it (`depth`). A group such as
-/// `crate::{a, b::C}` names `a` and `b`.
-fn root_references<'a>(tokens: &[(usize, Token<'a>)], depth: usize) -> Vec<(usize, &'a str)> {
+/// `file_module` is the module that the file defines. A group such as `crate::{a, b::C}` gives
+/// `a` and `b::C`.
+fn crate_paths<'a>(
+    tokens: &[(usize, Token<'a>)],
+    file_module: &[&'a str],
+) -> Vec<(usize, ModulePath<'a>)> {
     let starts_path = |at: usize, word: &str| {
         matches!(tokens.get(at), Some(&(_, Token::Ident(name))) if name == word)
             && matches!(tokens.get(at + 1), Some((_, Token::PathSep)))
@@ -119,64 +130,96 @@ fn root_references<'a>(tokens: &[(usize, Token<'a>)], depth: usize) -> Vec<(usiz
         while starts_path(at + 2 * supers, "super") {
             supers += 1;
         }
-        let target = if supers > 0 && supers >= depth {
-            at + 2 * supers
-        } else if supers == 0 && starts_path(at, "crate") {
-            at + 2
+        let start = if supers > 0 {
+            file_module
+                .len()
+                .checked_sub(supers)
+                .map(|kept| &file_module[..kept])
+        } else if starts_path(at, "crate") {
+            Some(&file_module[..0])
         } else {
-            at += (2 * supers).max(1);
-            continue;
+            None
         };
-        match tokens.get(target) {
-            Some(&(line, Token::Ident(name))) => found.push((line, name)),
-            Some((_, Token::Open)) => found.extend(group_heads(&tokens[target..])),
-            _ => {}
+        at += (2 * supers).max(1) + usize::from(supers == 0 && start.is_some());
+        if let Some(start) = start {
+            use_tree(tokens, &mut at, start.to_vec(), &mut found);
         }
-        at = target;
     }
     found
 }
 
-/// Lists the first path segment of each item in the group that `tokens` starts with.
-fn group_heads<'a>(tokens: &[(usize, Token<'a>)]) -> Vec<(usize, &'a str)> {
-    let mut heads = vec![];
-    let mut nesting = 0_usize;
-    let mut at_head = false;
-    for &(line, token) in tokens {
-        match token {
-            Token::Open => {
-                nesting += 1;
-                at_head = nesting == 1;
-            }
-            Token::Close => {
-                nesting = nesting.saturating_sub(1);
-                if nesting == 0 {
-                    break;
+/// Reads one path or group at `tokens[*at]` and moves `at` past it.
+fn use_tree<'a>(
+    tokens: &[(usize, Token<'a>)],
+    at: &mut usize,
+    mut path: ModulePath<'a>,
+    found: &mut Vec<(usize, ModulePath<'a>)>,
+) {
+    match tokens.get(*at) {
+        Some(&(line, Token::Ident(name))) => {
+            path.push(name);
+            *at += 1;
+            while matches!(tokens.get(*at), Some((_, Token::PathSep))) {
+                match tokens.get(*at + 1) {
+                    Some(&(_, Token::Ident(name))) => {
+                        path.push(name);
+                        *at += 2;
+                    }
+                    Some((_, Token::Open)) => {
+                        *at += 1;
+                        return use_tree(tokens, at, path, found);
+                    }
+                    _ => break,
                 }
-                at_head = false;
             }
-            Token::Comma => at_head = nesting == 1,
-            Token::Ident(name) if at_head => {
-                heads.push((line, name));
-                at_head = false;
-            }
-            _ => at_head = false,
+            found.push((line, path));
         }
+        Some((_, Token::Open)) => {
+            *at += 1;
+            loop {
+                match tokens.get(*at) {
+                    None => break,
+                    Some((_, Token::Close)) => {
+                        *at += 1;
+                        break;
+                    }
+                    Some((_, Token::Ident(_) | Token::Open)) => {
+                        use_tree(tokens, at, path.clone(), found);
+                        // Skips what follows the item, such as `as Alias`.
+                        while matches!(
+                            tokens.get(*at),
+                            Some((_, token)) if !matches!(token, Token::Comma | Token::Close)
+                        ) {
+                            *at += 1;
+                        }
+                    }
+                    Some(_) => *at += 1,
+                }
+            }
+        }
+        _ => {}
     }
-    heads
 }
 
-/// The layer of a source file and the number of modules above its items.
-///
-/// The layer is the first module under `src`: `src/<layer>.rs` or
-/// `src/<layer>/...`. Files outside a layer, such as `lib.rs`, give `None`.
-fn module_of(src: &Path, file: &Path) -> Option<(u8, usize)> {
-    let relative = file.strip_prefix(src).ok()?.with_extension("");
-    let mut modules: Vec<&str> = relative.iter().filter_map(OsStr::to_str).collect();
+/// The module that a source file defines: `src/users/domain.rs` gives `["users", "domain"]`.
+fn module_of<'a>(src: &Path, file: &'a Path) -> Option<ModulePath<'a>> {
+    let relative = file.strip_prefix(src).ok()?;
+    let mut modules: ModulePath<'a> = relative
+        .iter()
+        .filter_map(|part| Path::new(part).file_stem()?.to_str())
+        .collect();
     if modules.last() == Some(&"mod") {
         modules.pop();
     }
-    Some((rank(modules.first()?)?, modules.len()))
+    Some(modules)
+}
+
+/// The rank of the outermost layer on a module path, if the path enters one.
+///
+/// `users::adapter::tests` is in `adapter`. `domain::app` is in `domain`: a layer owns the
+/// modules under it, whatever their names.
+fn layer_of(path: &[&str]) -> Option<u8> {
+    path.iter().find_map(|name| rank(name))
 }
 
 /// The rank of the layer with this module name.
@@ -244,6 +287,45 @@ mod tests {
                 .any(|line| line.ends_with("domain.rs:2: app::Router,")),
             "{bad:?}"
         );
+    }
+
+    #[test]
+    fn flags_upward_imports_between_the_layers_of_a_feature() {
+        let src = tree(&[
+            ("users/domain.rs", "use super::adapter::routes;\n"),
+            (
+                "users/service.rs",
+                "use crate::users::{domain::User, adapter};\n",
+            ),
+            (
+                "users/domain/name.rs",
+                "use super::super::service::Users;\n",
+            ),
+            (
+                "todos/service.rs",
+                "use crate::users::adapter::routes as r;\n",
+            ),
+        ]);
+        let bad = upward_imports(src.path());
+        assert_eq!(bad.len(), 4, "{bad:?}");
+    }
+
+    #[test]
+    fn allows_downward_imports_in_and_between_features() {
+        let src = tree(&[
+            (
+                "users/adapter.rs",
+                "use super::domain::User;\nuse super::service::Users;\nuse crate::http::ApiError;\n",
+            ),
+            ("users/service.rs", "use super::domain::{User, UserId};\n"),
+            ("todos/adapter.rs", "use crate::users::service::Users;\n"),
+            ("users.rs", "pub(crate) use self::adapter::routes;\n"),
+            (
+                "users/domain.rs",
+                "use crate::{http::adapter_free, users::domain::name as adapter};\n",
+            ),
+        ]);
+        assert_eq!(upward_imports(src.path()), Vec::<String>::new());
     }
 
     #[test]

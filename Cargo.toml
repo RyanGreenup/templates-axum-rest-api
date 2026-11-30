@@ -16,6 +16,7 @@ publish = false
 [workspace.dependencies]
 # Workspace crates
 axum_1 = { path = "crates/axum_1" }
+http_server = { path = "crates/http_server" }
 workspace_checks = { path = "crates/workspace_checks" }
 
 # External crates

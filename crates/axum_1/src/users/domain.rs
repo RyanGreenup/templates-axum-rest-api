@@ -1,4 +1,4 @@
-//! Data types of the user registry. The lowest layer: it imports no other layer.
+//! Data types of the user registry. The lowest layer: it imports no other layer of `users`.
 
 use std::fmt;
 

@@ -15,6 +15,7 @@ doc = false
 axum_1.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+http_server.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
 

@@ -127,16 +127,11 @@ name = "axum_1"
 version = "0.1.0"
 dependencies = [
  "axum",
- "hyper",
- "hyper-util",
- "rustix",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
  "tower",
- "tower-http",
- "tracing",
  "uuid",
  "workspace_checks",
 ]
@@ -221,6 +216,7 @@ dependencies = [
  "axum_1",
  "clap",
  "clap_complete",
+ "http_server",
  "tokio",
  "tracing-subscriber",
  "workspace_checks",
@@ -347,6 +343,24 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+]
+
+[[package]]
+name = "http_server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "workspace_checks",
 ]
 
 [[package]]

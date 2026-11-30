@@ -1,7 +1,7 @@
 //! Command line entry point for `axum-1`.
 //!
-//! This crate stays thin: it parses arguments, owns the async runtime, calls
-//! into the `axum_1` library and prints the result.
+//! This crate stays thin: it parses arguments, owns the async runtime, hands
+//! the `axum_1` application to `http_server` and prints the result.
 
 mod args;
 
@@ -9,8 +9,8 @@ use std::error::Error;
 use std::io;
 use std::process::ExitCode;
 
-use axum_1::{Server, ServerError, shutdown_signal};
 use clap::{CommandFactory, Parser};
+use http_server::{BindError, Listeners, SocketAddrs, serve, shutdown_signal};
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::args::{Cli, Command};
@@ -28,13 +28,18 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(command: Command) -> Result<(), ServerError> {
+async fn run(command: Command) -> Result<(), BindError> {
     match command {
-        Command::Serve(serve) => {
-            let server = Server::bind(serve.addr(), serve.probe_addr(), serve.limits()).await?;
-            println!("listening on http://{}", server.local_addr());
-            println!("probes on http://{}", server.probe_addr());
-            server.run(shutdown_signal()).await;
+        Command::Serve(args) => {
+            let app = axum_1::app();
+
+            let listeners = Listeners::bind(args.addrs(), args.limits()).await?;
+            let SocketAddrs { api, probes } = listeners.local_addrs();
+            println!("listening on http://{api}");
+            println!("probes on http://{probes}");
+            serve(listeners, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await;
         }
         Command::Completions { shell } => {
             clap_complete::generate(

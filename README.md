@@ -67,7 +67,7 @@ own:
 |---------|--------|-----------|
 | `GET /livez` | `200` while the process answers | The liveness probe. A failure means: restart. |
 | `GET /readyz` | `200`, or `503` after a shutdown signal | The readiness probe. A failure means: stop routing here. |
-| `GET /metrics` | `axum_1_connections_open` and `axum_1_connections_limit` | A Prometheus scrape target. |
+| `GET /metrics` | `http_server_connections_open` and `http_server_connections_limit` | A Prometheus scrape target. |
 
 On the API port a probe would wait behind `--max-connections` like any other
 client. A busy server would then fail its liveness probe and be restarted, and
@@ -75,8 +75,8 @@ the servers that remain would take its load and fill in turn. Idle keep-alive
 connections of the load balancer count toward the cap too, so it can fill with
 no request in progress.
 
-The metrics tell a full server from a slow one. When `axum_1_connections_open`
-stays at `axum_1_connections_limit`, the cap is the bottleneck: raise it or add
+The metrics tell a full server from a slow one. When `http_server_connections_open`
+stays at `http_server_connections_limit`, the cap is the bottleneck: raise it or add
 servers. When requests are slow and the count is far below the limit, the
 handlers are.
 
@@ -132,8 +132,9 @@ axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
 
 | Path | Holds |
 |------|-------|
-| `crates/cli/` | The `axum-1` binary. Parses arguments, owns the async runtime, calls the library, prints the result. |
-| `crates/axum_1/` | All logic, testable without a process. |
+| `crates/cli/` | The `axum-1` binary. Parses arguments, owns the async runtime, hands the application to the server, prints the result. |
+| `crates/axum_1/` | The application: the `/users` API as a plain axum `Router`, testable without a socket. |
+| `crates/http_server/` | How a `Router` is served: `Listeners::bind` and `serve`, which stand in for `TcpListener::bind` and `axum::serve` and add the limits, the probes and the graceful shutdown. |
 | `crates/workspace_checks/` | Tests that enforce the workspace rules listed below. |
 | `.github/workflows/ci.yml` | Runs `just check` and `just test` on each pull request. |
 | `docs/workspace-checklist.md` | The conventions this workspace follows. |
@@ -179,16 +180,59 @@ just fix          # apply cargo fix and clippy --fix, then format
 
 ## Layers
 
-Inside a crate, modules named `domain`, `service`, `adapter` and `app` (innermost
-to outermost) may only import their own layer or a lower one. Modules with other
-names are not checked. In `crates/axum_1` they hold:
+Modules named `domain`, `service` and `adapter` (innermost to outermost) may
+only import their own layer or a lower one. A layer can sit at the crate root
+or inside a feature module, and modules with other names are not checked.
+
+`crates/axum_1` is split by feature. Each feature holds its own layers and
+shows the rest of the crate only its routes:
 
 | Module | Holds |
 |--------|-------|
-| `domain` | `User`, `UserId` and `UserName`, with the validation of a name. |
-| `service` | `Users`, the registry and its operations. |
-| `adapter` | The API router with the `/users` handlers, the probe router, the extractors and the error responses. |
-| `app` | `Server`, which binds the API socket and the probe socket, the listener that serves a router within `Limits`, and the shutdown signal. |
+| `lib.rs` | `app()`, which merges the routes of each feature and adds the fallback. |
+| `users` | The user registry. Exposes only `users::routes()`. |
+| `users::domain` | `User`, `UserId` and `UserName`, with the validation of a name. |
+| `users::service` | `Users`, the registry and its operations. |
+| `users::adapter` | The `/users` handlers and their request bodies. |
+| `http` | What the features share: `ApiError`, the extractors and the fallback. |
+
+To add a resource, add a module next to `users` with the same three layers and
+merge its `routes()` in `app()`.
 
 The check reads source text: it sees every `crate::` and
 `super::` path, but not a re-export through the crate root or a macro.
+
+## Serving
+
+`crates/cli/src/main.rs` reads like the `main` of an axum example:
+
+```rust
+let app = axum_1::app();
+
+let listeners = Listeners::bind(args.addrs(), args.limits()).await?;
+serve(listeners, app)
+    .with_graceful_shutdown(shutdown_signal())
+    .await;
+```
+
+The application cannot opt out of what `http_server` adds, because the crate
+has no other way to serve a router:
+
+- `serve` wraps every route in the request policy and builds the probe router
+  itself.
+- The result of `serve` cannot be awaited before `with_graceful_shutdown`.
+- `SocketAddrs` names the API address and the probe address, so the two cannot
+  be swapped by position.
+
+In `crates/http_server` the modules are:
+
+| Module | Holds |
+|--------|-------|
+| `limits` | `Limits`, and the fixed limits of the probe listener. |
+| `listeners` | `Listeners::bind`, which checks the file descriptor limit and binds both sockets. |
+| `serve` | `serve`, and the order of the shutdown. |
+| `connections` | The accept loop of one socket, its connection cap and its drain. |
+| `protection` | The request policy: log line, panic to `500`, load shedding, timeout, `Connection: close`. |
+| `probes` | The `/livez`, `/readyz` and `/metrics` router. |
+| `readiness` | The one-way switch that `/readyz` and the request policy read. |
+| `shutdown_signal` | Ctrl+C and `SIGTERM`. |

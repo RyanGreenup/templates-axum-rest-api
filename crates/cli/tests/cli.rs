@@ -120,7 +120,7 @@ fn serve_answers_probes_on_their_own_port() {
     assert!(ready.starts_with("HTTP/1.1 200 OK"), "{ready}");
     let metrics = server.probe("/metrics");
     assert!(
-        metrics.contains("axum_1_connections_limit 1000"),
+        metrics.contains("http_server_connections_limit 1000"),
         "{metrics}"
     );
 
