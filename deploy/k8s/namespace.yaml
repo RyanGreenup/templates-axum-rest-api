@@ -3,11 +3,9 @@ kind: Namespace
 metadata:
   name: axum-1
   labels:
-    # Pod Security Standards, level `restricted`. `enforce` rejects a pod that
-    # does not meet it. Its version is pinned, so that a cluster upgrade does
-    # not start to reject the pods of a release that has not changed. `audit`
-    # and `warn` follow the cluster, and so report what a newer version of
-    # the standard would reject before `enforce` is moved to it.
+    # Pin `enforce` so a cluster upgrade does not reject unchanged pods.
+    # `audit` and `warn` use the latest restricted standard to report what
+    # a newer enforcement version would reject.
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: v1.35
     pod-security.kubernetes.io/audit: restricted
