@@ -1,7 +1,8 @@
-# The linters and scanners of the container image, pinned so that a local run
-# and CI use the same binaries. Run them through the `docker-*` recipes of the
-# justfile.
+# The linters and scanners of the container image, and the runtime of the
+# Kubernetes test, pinned so that a local run and CI use the same binaries.
+# Run them through the `docker-*` and `k8s-*` recipes of the justfile.
 [tools]
+bun = "1.4.4"
 dockle = "0.4.15"
 hadolint = "2.15.1"
 trivy = "0.76.1"

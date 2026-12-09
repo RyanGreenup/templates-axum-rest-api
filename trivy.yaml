@@ -15,5 +15,6 @@ vulnerability:
 scan:
   skip-dirs:
     - "**/target"
+    - "**/node_modules"
 
 # Suppress a finding only in .trivyignore, with a comment that gives the reason.

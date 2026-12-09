@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: axum-1
+spec:
+  # One, and no more: the server keeps the users in the memory of the
+  # process, so two replicas would give two answers. For the same reason
+  # there is no PodDisruptionBudget, HorizontalPodAutoscaler or topology
+  # spread here. Add them with the second replica, when the state has moved
+  # out of the process.
+  replicas: 1
+  revisionHistoryLimit: 2
+  # Start the new pod and wait until it is ready before the old one stops.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: axum-1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: axum-1
+    spec:
+      serviceAccountName: axum-1
+      automountServiceAccountToken: false
+      # No variable for each Service of the namespace in the environment.
+      enableServiceLinks: false
+      # The longest shutdown of the server is its shutdown delay, plus its
+      # shutdown timeout, plus one second: 26 seconds with the values below.
+      # Keep this above that sum, or the kubelet kills a server that drains.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: axum-1
+          # A tag that is never moved, or a digest: the node may keep its copy.
+          imagePullPolicy: IfNotPresent
+          args: ["serve"]
+          env:
+            # Every interface of the pod: the Service and the kubelet come in
+            # through the pod address, not through loopback.
+            - name: AXUM_1_HOST
+              value: "0.0.0.0"
+            - name: AXUM_1_PORT
+              value: "3000"
+            - name: AXUM_1_PROBE_PORT
+              value: "3001"
+            # Kubernetes cannot set the file descriptor limit of a pod. A
+            # container gets the limit of the container runtime of the node,
+            # and that is often a soft limit of 1024. The server needs this
+            # number plus 48 descriptors, and does not start without them. The
+            # default, 1000, does not fit in 1024.
+            - name: AXUM_1_MAX_CONNECTIONS
+              value: "900"
+            # After SIGTERM the server answers for this long with /readyz
+            # failing, so that the endpoint is gone from every proxy before a
+            # client is refused. See "Probes and shutdown" in README.md.
+            - name: AXUM_1_SHUTDOWN_DELAY
+              value: "5"
+            - name: AXUM_1_SHUTDOWN_TIMEOUT
+              value: "20"
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            - name: probes
+              containerPort: 3001
+              protocol: TCP
+          # The probes use a listener of their own, so a server that is full
+          # of clients still answers them.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+            periodSeconds: 1
+            timeoutSeconds: 2
+            failureThreshold: 30
+          # Fails after SIGTERM: the pod leaves the Service and is not
+          # restarted.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          # Fails only when the process does not answer at all: restart it.
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: probes
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            # The image holds one binary and the server writes no file, so no
+            # volume is mounted either.
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # Memory: the request equals the limit, so the pod is never the
+          # first one evicted for memory it was not promised. CPU: a small
+          # request and a limit that lets a burst use one core.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: "1"
+              memory: 64Mi
+              ephemeral-storage: 16Mi

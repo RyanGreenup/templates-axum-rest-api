@@ -1,0 +1,26 @@
+# What may reach the pod, and what the pod may reach.
+#
+# - In: the API port, from any pod. The probe port is not listed, so no pod
+#   can read /metrics. The kubelet probes from the node, and a node is not
+#   subject to a NetworkPolicy. To let a metrics scraper in, add a rule for
+#   port `probes` with the `namespaceSelector` of the scraper.
+# - Out: nothing. The server opens no connection and resolves no name.
+#
+# The cluster needs a network plugin that enforces NetworkPolicy. Without
+# one, this object is accepted and does nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: axum-1
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: axum-1
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+  egress: []

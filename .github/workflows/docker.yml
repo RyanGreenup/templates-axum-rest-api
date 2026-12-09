@@ -24,12 +24,12 @@ jobs:
       # One failed recipe does not hide the findings of the other.
       fail-fast: false
       matrix:
-        recipe: [docker-lint, docker-scan]
+        recipe: [docker-lint, docker-scan, k8s-test]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      # Installs the versions of hadolint, trivy and dockle that mise.toml pins.
+      # Installs the versions of hadolint, trivy, dockle and bun that mise.toml pins.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
