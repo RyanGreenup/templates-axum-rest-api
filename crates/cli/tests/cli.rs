@@ -24,6 +24,23 @@ fn command() -> Command {
     command
 }
 
+/// The binary, started by a shell that first sets its limit on open files
+/// with `ulimit <limit>`. The limit of a process is the one thing here that
+/// a flag or a variable cannot set.
+#[cfg(unix)]
+fn under_descriptor_limit(limit: &str) -> Command {
+    let binary = command();
+    let mut shell = Command::new("sh");
+    for (name, _) in binary.get_envs() {
+        shell.env_remove(name);
+    }
+    shell
+        .arg("-c")
+        .arg(format!("ulimit {limit} && exec \"$0\" \"$@\""))
+        .arg(binary.get_program());
+    shell
+}
+
 fn cli(arguments: &[&str]) -> Output {
     command().args(arguments).output().unwrap()
 }
@@ -52,7 +69,18 @@ impl Serving {
     /// Starts the server on ports that the operating system selects and
     /// waits until it prints its addresses.
     fn start() -> Self {
-        let mut child = command()
+        Self::spawn(&mut command())
+    }
+
+    /// Like `start`, in a process whose soft limit on open files is
+    /// `soft_limit`. Its hard limit stays that of the tests.
+    #[cfg(unix)]
+    fn start_with_soft_descriptor_limit(soft_limit: u32) -> Self {
+        Self::spawn(&mut under_descriptor_limit(&format!("-S -n {soft_limit}")))
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command
             .args(["serve", "--port", "0", "--probe-port", "0"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -179,6 +207,43 @@ fn ready_takes_the_address_from_the_variables_of_serve() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// A container runtime often starts a process with a soft limit of 1024 and
+/// a far higher hard limit. The default connection limit needs 1048.
+#[cfg(unix)]
+#[test]
+fn serve_starts_with_its_defaults_under_a_soft_descriptor_limit_of_1024() {
+    let server = Serving::start_with_soft_descriptor_limit(1024);
+
+    let ready = server.probe("/readyz");
+    assert!(ready.starts_with("HTTP/1.1 200 OK"), "{ready}");
+    let metrics = server.probe("/metrics");
+    assert!(
+        metrics.contains("http_server_connections_limit 1000"),
+        "{metrics}"
+    );
+}
+
+/// The hard limit is the one that the server cannot raise. `ulimit -n` sets
+/// the soft limit and the hard limit together.
+#[cfg(unix)]
+#[test]
+fn serve_fails_under_a_hard_descriptor_limit_below_its_connection_limit() {
+    let output = under_descriptor_limit("-n 1024")
+        .args(["serve", "--port", "0", "--probe-port", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains(
+            "error: the limit of 1000 connections needs 1048 file descriptors \
+             and the hard limit of the process is 1024"
+        ),
+        "{stderr}"
+    );
 }
 
 #[test]

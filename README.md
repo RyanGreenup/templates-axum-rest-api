@@ -32,7 +32,7 @@ Each flag of `serve` falls back to an environment variable.
 | `--host` | `AXUM_1_HOST` | `127.0.0.1` | Address to listen on. |
 | `--port` | `AXUM_1_PORT` | `3000` | Port of the API. |
 | `--probe-port` | `AXUM_1_PROBE_PORT` | `3001` | Port of the probes and the metrics, on the same address. Keep it away from clients. |
-| `--max-connections` | `AXUM_1_MAX_CONNECTIONS` | `1000` | Connections open at once. The rest wait in the queue of the socket. The server does not start if the file descriptor limit (`ulimit -n`) has no room for them. Set it well above the most connections the load balancer keeps open. |
+| `--max-connections` | `AXUM_1_MAX_CONNECTIONS` | `1000` | Connections open at once. The rest wait in the queue of the socket. They need file descriptors: the server raises its soft limit (`ulimit -Sn`) as far as its hard limit when it has to, and does not start if the hard limit (`ulimit -Hn`) has no room for them. Set it well above the most connections the load balancer keeps open. |
 | `--max-requests` | `AXUM_1_MAX_REQUESTS` | `500` | Requests in progress at once on the whole server. One over it gets `503` at once and is not started. Set it to what the handlers and the resources behind them can do at once. |
 | `--backlog` | `AXUM_1_BACKLOG` | `128` | Connections that can wait in the queue of the socket. Keep it small, see below. The kernel lowers a larger number to `net.core.somaxconn`. |
 | `--header-read-timeout` | `AXUM_1_HEADER_READ_TIMEOUT` | `75` s | Time to receive the headers of each request. It is also the longest idle time of a keep-alive connection, so set it above the idle timeout of the proxy. |
@@ -131,18 +131,15 @@ holds that one file, and runs it as user `10001` with a read-only root file
 system. `docker-compose.yml` publishes the API on `127.0.0.1:3000` and keeps
 the probe port inside the Compose network.
 
-Two settings of the container matter to the server, and `docker-compose.yml`
-has both. With a plain `docker run`, pass them yourself:
+One setting of the container matters to the server, and `docker-compose.yml`
+has it. With a plain `docker run`, pass it yourself:
 
 ```sh
-docker run --rm -p 127.0.0.1:3000:3000 --ulimit nofile=65536 --stop-timeout 30 axum-1:local
+docker run --rm -p 127.0.0.1:3000:3000 --stop-timeout 30 axum-1:local
 ```
 
-- `--ulimit nofile`: a container often starts with a soft limit of 1024 file
-  descriptors, and the server does not start if `--max-connections` does not
-  fit in it.
-- `--stop-timeout`: Docker kills a container 10 seconds after `SIGTERM`, and
-  the shutdown takes up to 26 seconds with the default limits.
+Docker kills a container 10 seconds after `SIGTERM`, and the shutdown takes up
+to 26 seconds with the default limits.
 
 The image sets `AXUM_1_HOST=0.0.0.0`. Publish port 3000 only.
 
@@ -165,13 +162,10 @@ kubectl -n axum-1 rollout status deployment/axum-1
 | `networkpolicy.yaml` | Other pods reach the API port only, and the pod reaches nothing. |
 | `kustomization.yaml` | The recommended `app.kubernetes.io/*` labels on every object, and the image tag. |
 
-Three things to know before you change it:
+Two things to know before you change it:
 
 - It runs one replica, because the users are in the memory of the process.
   So it has no PodDisruptionBudget, autoscaler or topology spread.
-- It sets `AXUM_1_MAX_CONNECTIONS` to 900. Kubernetes cannot raise the file
-  descriptor limit of a pod, a node often gives 1024, and the default of 1000
-  connections does not fit in that.
 - The image name is `axum-1:local`, which a node must already hold. For a
   cluster that pulls, set the registry and a digest under `images` in an
   overlay.

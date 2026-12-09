@@ -40,18 +40,22 @@ pub enum BindError {
     LocalAddr(#[source] io::Error),
     /// The process cannot open as many connections as [`Limits::max_connections`] allows.
     ///
+    /// A soft limit on open files that is too low is not this error: [`Listeners::bind`] raises
+    /// it to the hard limit. This is a hard limit that is too low.
+    ///
     /// Without this check the server would start, and then fail to accept at the moment of the
     /// highest load.
     #[error(
         "the limit of {max_connections} connections needs {needed} file descriptors \
-         and the process can open {available}; raise `ulimit -n` or lower the limit"
+         and the hard limit of the process is {available}; raise it (`ulimit -n`) \
+         or lower the connection limit"
     )]
     DescriptorLimit {
         /// The connection limit that was requested.
         max_connections: usize,
         /// The descriptors that this many connections need.
         needed: u64,
-        /// The soft limit on open file descriptors of the process.
+        /// The limit on open file descriptors that the process cannot raise.
         available: u64,
     },
 }
@@ -74,7 +78,8 @@ impl Listeners {
     /// # Errors
     ///
     /// Returns [`BindError::DescriptorLimit`] if the process cannot open
-    /// `limits.max_connections` connections, [`BindError::Listen`] if a socket cannot bind, and
+    /// `limits.max_connections` connections, also after its soft limit on open files is raised
+    /// to its hard limit, [`BindError::Listen`] if a socket cannot bind, and
     /// [`BindError::LocalAddr`] if a bound socket does not report its address.
     #[expect(
         clippy::unused_async,

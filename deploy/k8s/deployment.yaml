@@ -3,11 +3,9 @@ kind: Deployment
 metadata:
   name: axum-1
 spec:
-  # One, and no more: the server keeps the users in the memory of the
-  # process, so two replicas would give two answers. For the same reason
-  # there is no PodDisruptionBudget, HorizontalPodAutoscaler or topology
-  # spread here. Add them with the second replica, when the state has moved
-  # out of the process.
+  # Users live in process memory, so replicas would have inconsistent state.
+  # Add a PodDisruptionBudget, HorizontalPodAutoscaler and topology spread
+  # with a second replica after moving state out of the process.
   replicas: 1
   revisionHistoryLimit: 2
   # Start the new pod and wait until it is ready before the old one stops.
@@ -28,9 +26,8 @@ spec:
       automountServiceAccountToken: false
       # No variable for each Service of the namespace in the environment.
       enableServiceLinks: false
-      # The longest shutdown of the server is its shutdown delay, plus its
-      # shutdown timeout, plus one second: 26 seconds with the values below.
-      # Keep this above that sum, or the kubelet kills a server that drains.
+      # Shutdown takes at most the delay plus the timeout plus one second:
+      # 26 seconds here. Keep this grace period above that sum.
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
@@ -53,16 +50,9 @@ spec:
               value: "3000"
             - name: AXUM_1_PROBE_PORT
               value: "3001"
-            # Kubernetes cannot set the file descriptor limit of a pod. A
-            # container gets the limit of the container runtime of the node,
-            # and that is often a soft limit of 1024. The server needs this
-            # number plus 48 descriptors, and does not start without them. The
-            # default, 1000, does not fit in 1024.
-            - name: AXUM_1_MAX_CONNECTIONS
-              value: "900"
-            # After SIGTERM the server answers for this long with /readyz
-            # failing, so that the endpoint is gone from every proxy before a
-            # client is refused. See "Probes and shutdown" in README.md.
+            # After SIGTERM, /readyz fails while the server continues to answer.
+            # This delay lets proxies remove the endpoint before it refuses clients.
+            # See "Probes and shutdown" in README.md.
             - name: AXUM_1_SHUTDOWN_DELAY
               value: "5"
             - name: AXUM_1_SHUTDOWN_TIMEOUT
@@ -108,9 +98,8 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-          # Memory: the request equals the limit, so the pod is never the
-          # first one evicted for memory it was not promised. CPU: a small
-          # request and a limit that lets a burst use one core.
+          # Equal memory requests and limits avoid eviction for unpromised
+          # memory. The CPU limit permits bursts up to one core.
           resources:
             requests:
               cpu: 50m

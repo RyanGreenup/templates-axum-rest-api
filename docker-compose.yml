@@ -34,14 +34,6 @@ services:
       AXUM_1_SHUTDOWN_DELAY: ${AXUM_1_SHUTDOWN_DELAY:-5}
       AXUM_1_SHUTDOWN_TIMEOUT: ${AXUM_1_SHUTDOWN_TIMEOUT:-20}
 
-    # The server refuses to start if it cannot hold AXUM_1_MAX_CONNECTIONS
-    # connections open, and a container often starts with a soft limit of
-    # 1024 file descriptors. Keep this above the connection limit plus 48.
-    ulimits:
-      nofile:
-        soft: 65536
-        hard: 65536
-
     # The longest shutdown is the shutdown delay plus the shutdown timeout
     # plus one second: 26 seconds with the defaults. Docker kills the process
     # after 10 seconds unless this says otherwise.

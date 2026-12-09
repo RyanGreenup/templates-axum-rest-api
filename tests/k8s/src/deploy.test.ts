@@ -69,9 +69,10 @@ async function apiPod(): Promise<Pod> {
 }
 
 /**
- * Runs `axum-1 ready` in a pod of another namespace and returns what it
- * printed. The image has no other HTTP client, and this one says enough: it
- * prints the status line of the answer, or that no connection opened.
+ * Run `axum-1 ready` in a pod in another namespace and return its output.
+ *
+ * The image has no other HTTP client. This command prints the response status
+ * line or reports that no connection opened.
  */
 async function askFromAnotherPod(
   name: string,
@@ -92,14 +93,20 @@ async function askFromAnotherPod(
     `--host=${host}`,
     `--probe-port=${port}`,
   ]);
-  await kubectlOk(k3s, [
-    "wait",
-    "--namespace=default",
-    `pod/${name}`,
-    "--for=jsonpath={.status.phase}=Failed",
-    "--timeout=60s",
-  ]);
-  return kubectlOk(k3s, ["logs", "--namespace=default", name]);
+  // The command always ends: with an answer, or after its own timeouts.
+  let phase = "";
+  for (let attempt = 0; attempt < 60 && !["Succeeded", "Failed"].includes(phase); attempt++) {
+    await Bun.sleep(1000);
+    phase = await kubectlOk(k3s, [
+      "get",
+      "--namespace=default",
+      `pod/${name}`,
+      "-o",
+      "jsonpath={.status.phase}",
+    ]);
+  }
+  const logs = await kubectlOk(k3s, ["logs", "--namespace=default", name]);
+  return `${phase}: ${logs}`;
 }
 
 async function diagnostics(): Promise<string> {
@@ -241,6 +248,18 @@ describe("the manifests in deploy/k8s", () => {
       ns(["exec", pod.metadata.name, "--", "/usr/local/bin/axum-1", "ready"]),
     );
     expect(check.exitCode, check.output).toBe(0);
+  });
+
+  test("start with the default connection limit under the descriptor limit of the node", async () => {
+    // A pod cannot set its limit on open files. The server gets the soft
+    // limit of the container runtime and raises it as far as it needs.
+    const pod = await apiPod();
+    const metrics = await kubectlOk(k3s, [
+      "get",
+      "--raw",
+      `/api/v1/namespaces/${NAMESPACE}/pods/${pod.metadata.name}:3001/proxy/metrics`,
+    ]);
+    expect(metrics).toContain("http_server_connections_limit 1000");
   });
 
   test("serve the API through the Service", async () => {
