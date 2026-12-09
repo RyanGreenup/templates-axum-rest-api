@@ -1,0 +1,14 @@
+# Findings of `trivy config` that are as intended. One entry per finding, with
+# the reason. See trivy.yaml.
+
+# deploy/tofu/modules/fargate-platform/main.tf, aws_lb.this: the load
+# balancer is the public entry of the API. Only it has a public listener: the
+# task takes connections from the security group of the load balancer alone.
+AWS-0053
+
+# deploy/tofu/modules/ecs-fargate-service/service.tf,
+# aws_vpc_security_group_egress_rule.task: the task has no NAT gateway and no
+# VPC endpoint, so it pulls its image from ECR and writes its logs to
+# CloudWatch over the internet, and those addresses are not a fixed range.
+# The server itself opens no connection.
+AWS-0104

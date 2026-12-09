@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars, which git ignores, and fill in.
+
+region     = "ap-southeast-2"
+account_id = "000000000000"
+
+vpc_id     = "vpc-0123456789abcdef0"
+subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
+
+zone_name = "example.com"
+hostname  = "api.example.com"
+
+# image = "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-1/api@sha256:..."

@@ -177,6 +177,53 @@ image, applies `deploy/k8s` and asserts that the pod becomes ready and answers
 privileged pod, and that another pod reaches the API but not the probe port.
 The test is in `tests/k8s` and needs Docker.
 
+## AWS (OpenTofu)
+
+`deploy/tofu` runs the image on ECS Fargate behind a public Application Load
+Balancer. Nothing applies it: it is here to be ready, and `just tofu-check`
+keeps it valid.
+
+```sh
+cd deploy/tofu
+cp terraform.tfvars.example terraform.tfvars   # then fill in
+tofu init -backend-config=backend.hcl          # the state bucket, see below
+tofu apply
+```
+
+It makes the cluster, the load balancer, the certificate, the host name, the
+service and an ECR repository. It does not make the VPC, its two public
+subnets or the Route 53 hosted zone: those exist already and come in as
+variables. `backend.hcl` names the S3 bucket of the state (`bucket`, `region`,
+`use_lockfile = true`) and stays out of the repository, like
+`terraform.tfvars`.
+
+| File | Holds |
+|------|-------|
+| `main.tf` | The provider, the platform (cluster and load balancer) and the service, with the settings the server needs. |
+| `dns.tf` | The certificate, its validation record and the alias record of the host name. |
+| `variables.tf`, `outputs.tf` | What differs between deployments, and what a release needs to know. |
+| `tests/plan.tftest.hcl` | Plans the whole stack against a mocked AWS provider. |
+| `modules/` | Copies of the two modules the stack is made of, see `modules/README.md`. |
+
+Four things to know before you change it:
+
+- The first apply starts a service whose image does not exist yet. Push the
+  image to the repository in the `repository_url` output with the tag
+  `bootstrap`, or set the `image` variable to one that exists. After that a
+  release registers each new image as a task definition revision, and
+  OpenTofu does not roll it back.
+- It runs one task, for the same reason Kubernetes runs one replica.
+- The load balancer checks `/readyz` on the probe port, and no listener rule
+  leads there. Its idle timeout is 60 seconds, below
+  `AXUM_1_HEADER_READ_TIMEOUT`.
+- It keeps the default of 1000 connections: Fargate gives a task 65535 file
+  descriptors.
+
+`just tofu-check` formats, validates and runs the tests of the root and of
+each module. It needs no AWS credentials and makes nothing. `just docker-lint`
+scans the same files with trivy, and `.trivyignore` lists the two findings
+that are as intended.
+
 ## API
 
 | Request | Success | Errors |
@@ -210,9 +257,10 @@ axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
 | `docker-compose.yml` | Runs the image with the settings the server needs. |
 | `deploy/k8s/` | The Kubernetes manifests of the API. |
 | `tests/k8s/` | A TypeScript test that deploys `deploy/k8s` to k3s in a container. |
-| `.hadolint.yaml`, `trivy.yaml`, `.dockleignore`, `mise.toml` | The configuration and the pinned versions of the image linters. |
+| `deploy/tofu/` | The OpenTofu stack that runs the API on AWS Fargate, and the two modules it uses. |
+| `.hadolint.yaml`, `trivy.yaml`, `.trivyignore`, `.dockleignore`, `mise.toml` | The configuration and the pinned versions of the image linters and of OpenTofu. |
 | `.github/workflows/ci.yml` | Runs `just check` and `just test` on each pull request. |
-| `.github/workflows/docker.yml` | Runs `just docker-lint`, `just docker-scan` and `just k8s-test` on each pull request and once a week. |
+| `.github/workflows/docker.yml` | Runs `just docker-lint`, `just docker-scan`, `just k8s-test` and `just tofu-check` on each pull request and once a week. |
 | `docs/workspace-checklist.md` | The conventions this workspace follows. |
 
 Shared versions, dependencies and lint levels live in the root `Cargo.toml`.

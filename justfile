@@ -88,3 +88,17 @@ k8s-test:
   cd tests/k8s && mise exec -- bun install --frozen-lockfile
   cd tests/k8s && mise exec -- bun run typecheck
   cd tests/k8s && mise exec -- bun test
+
+# format, validate and plan deploy/tofu against a mocked AWS provider: no credentials, nothing is made (needs mise)
+tofu-check:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  cd deploy/tofu
+  mise exec -- tofu fmt -check -recursive -diff
+  # The root, then each module on its own: a module has tests of its inputs.
+  for dir in . modules/*/; do
+    echo "== ${dir}"
+    mise exec -- tofu -chdir="${dir}" init -backend=false -input=false -lockfile=readonly >/dev/null
+    mise exec -- tofu -chdir="${dir}" validate
+    mise exec -- tofu -chdir="${dir}" test
+  done

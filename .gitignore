@@ -3,3 +3,12 @@ node_modules
 .agents
 .codemap
 .serena
+
+# OpenTofu, in deploy/tofu. The lock files are tracked: `just tofu-check`
+# refuses a provider version that they do not name.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+backend.hcl
