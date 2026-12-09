@@ -1,0 +1,19 @@
+{
+  "name": "axum-1-cdk",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "cdk": "cdk"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.278.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.2",
+    "aws-cdk": "2.1149.0",
+    "typescript": "5.9.3"
+  }
+}

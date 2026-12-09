@@ -24,7 +24,7 @@ jobs:
       # One failed recipe does not hide the findings of the other.
       fail-fast: false
       matrix:
-        recipe: [docker-lint, docker-scan, k8s-test, tofu-check]
+        recipe: [docker-lint, docker-scan, k8s-test, tofu-check, cdk-check]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

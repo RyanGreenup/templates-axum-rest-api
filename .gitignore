@@ -12,3 +12,8 @@ node_modules
 *.tfplan
 terraform.tfvars
 backend.hcl
+
+# The CDK, in deploy/cdk. cdk.context.json holds the settings of one
+# deployment, and what the lookups found in its account.
+cdk.out/
+cdk.context.json

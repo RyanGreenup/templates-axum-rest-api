@@ -102,3 +102,9 @@ tofu-check:
     mise exec -- tofu -chdir="${dir}" validate
     mise exec -- tofu -chdir="${dir}" test
   done
+
+# typecheck deploy/cdk and assert on the template it synthesizes: no credentials, nothing is made (needs mise)
+cdk-check:
+  cd deploy/cdk && mise exec -- bun install --frozen-lockfile
+  cd deploy/cdk && mise exec -- bun run typecheck
+  cd deploy/cdk && mise exec -- bun test

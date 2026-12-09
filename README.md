@@ -224,6 +224,49 @@ each module. It needs no AWS credentials and makes nothing. `just docker-lint`
 scans the same files with trivy, and `.trivyignore` lists the two findings
 that are as intended.
 
+## AWS (CDK)
+
+`deploy/cdk` is the same deployment as `deploy/tofu`, written in TypeScript
+with the AWS CDK: one Fargate task behind a public Application Load Balancer,
+with a certificate, a host name and an ECR repository. Use one of the two, not
+both: they give their resources the same names. Nothing applies it either, and
+`just cdk-check` keeps it valid.
+
+```sh
+cd deploy/cdk
+bun install --frozen-lockfile
+cp cdk.context.example.json cdk.context.json   # then fill in
+bun --bun run cdk bootstrap                    # once per account and region
+bun --bun run cdk deploy
+```
+
+The VPC and the Route 53 hosted zone exist already. The stack looks them up,
+by `vpcId` and by `zoneName`, so `cdk synth` and `cdk deploy` need AWS
+credentials. The lookups write what they find to `cdk.context.json`, which
+git ignores.
+
+| File | Holds |
+|------|-------|
+| `bin/axum-1.ts` | The app: reads the context values and makes the stack. |
+| `lib/axum-1-stack.ts` | The stack, with the settings the server needs and the reason for each. |
+| `test/axum-1-stack.test.ts` | Synthesizes the stack with placeholder lookups and asserts on the template. |
+| `cdk.json` | How the CDK starts the app, and the default `name`. |
+
+What the two have in common is in "AWS (OpenTofu)" above: one task, the health
+check on the probe port, the idle timeout, the connection limit. Three things
+differ:
+
+- CloudFormation owns the task definition. A release changes the `imageTag`
+  context value (or `image`) and runs `cdk deploy`. A revision registered
+  outside the CDK is replaced by the next deployment.
+- The first `cdk deploy` waits for a healthy task, and the repository is
+  empty until the stack exists. Deploy with `-c image=...` first, or push the
+  `bootstrap` tag while the deployment waits.
+- The public subnets are the ones the VPC lookup finds, not a list you pass.
+
+`just cdk-check` typechecks the package and runs the tests. It needs no AWS
+credentials and makes nothing.
+
 ## API
 
 | Request | Success | Errors |
@@ -258,9 +301,10 @@ axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
 | `deploy/k8s/` | The Kubernetes manifests of the API. |
 | `tests/k8s/` | A TypeScript test that deploys `deploy/k8s` to k3s in a container. |
 | `deploy/tofu/` | The OpenTofu stack that runs the API on AWS Fargate, and the two modules it uses. |
-| `.hadolint.yaml`, `trivy.yaml`, `.trivyignore`, `.dockleignore`, `mise.toml` | The configuration and the pinned versions of the image linters and of OpenTofu. |
+| `deploy/cdk/` | The same deployment as a CDK app in TypeScript, with its tests. |
+| `.hadolint.yaml`, `trivy.yaml`, `.trivyignore`, `.dockleignore`, `mise.toml` | The configuration and the pinned versions of the image linters, of OpenTofu and of bun. |
 | `.github/workflows/ci.yml` | Runs `just check` and `just test` on each pull request. |
-| `.github/workflows/docker.yml` | Runs `just docker-lint`, `just docker-scan`, `just k8s-test` and `just tofu-check` on each pull request and once a week. |
+| `.github/workflows/docker.yml` | Runs `just docker-lint`, `just docker-scan`, `just k8s-test`, `just tofu-check` and `just cdk-check` on each pull request and once a week. |
 | `docs/workspace-checklist.md` | The conventions this workspace follows. |
 
 Shared versions, dependencies and lint levels live in the root `Cargo.toml`.
