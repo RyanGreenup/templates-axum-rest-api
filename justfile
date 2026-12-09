@@ -65,7 +65,7 @@ docker-build tag="axum-1:local":
 docker-lint:
   #!/usr/bin/env bash
   set -euo pipefail
-  find . -type f \( -name Dockerfile -o -name '*.Dockerfile' \) -not -path './target/*' -print0 \
+  find . -type f \( -name Dockerfile -o -name '*.Dockerfile' \) -not -path './target/*' -not -path '*/node_modules/*' -print0 \
     | xargs -0 mise exec -- hadolint
   mise exec -- trivy config .
   mise exec -- trivy fs --scanners vuln .
@@ -82,3 +82,9 @@ docker-scan: (docker-build "ci/api:scan")
   mise exec -- trivy image ci/api:scan || failed=1
   mise exec -- dockle --exit-code 1 --exit-level warn ci/api:scan || failed=1
   exit "$failed"
+
+# apply deploy/k8s to a k3s cluster in a container and assert that the API answers (needs mise and docker)
+k8s-test:
+  cd tests/k8s && mise exec -- bun install --frozen-lockfile
+  cd tests/k8s && mise exec -- bun run typecheck
+  cd tests/k8s && mise exec -- bun test

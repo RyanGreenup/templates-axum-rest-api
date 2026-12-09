@@ -146,6 +146,43 @@ docker run --rm -p 127.0.0.1:3000:3000 --ulimit nofile=65536 --stop-timeout 30 a
 
 The image sets `AXUM_1_HOST=0.0.0.0`. Publish port 3000 only.
 
+## Kubernetes
+
+```sh
+just docker-build
+kubectl apply -k deploy/k8s
+kubectl -n axum-1 rollout status deployment/axum-1
+```
+
+`deploy/k8s` is a kustomize directory:
+
+| File | Holds |
+|------|-------|
+| `namespace.yaml` | The `axum-1` namespace, under the `restricted` Pod Security Standard: enforced at a pinned version, audited and warned at the latest. |
+| `serviceaccount.yaml` | An account of its own for the pod, with no token mounted. |
+| `deployment.yaml` | One pod: non-root, read-only root file system, no capabilities, the default seccomp profile, requests and limits, and the three probes on the probe port. |
+| `service.yaml` | The API on port 80. The probe port gets no Service. |
+| `networkpolicy.yaml` | Other pods reach the API port only, and the pod reaches nothing. |
+| `kustomization.yaml` | The recommended `app.kubernetes.io/*` labels on every object, and the image tag. |
+
+Three things to know before you change it:
+
+- It runs one replica, because the users are in the memory of the process.
+  So it has no PodDisruptionBudget, autoscaler or topology spread.
+- It sets `AXUM_1_MAX_CONNECTIONS` to 900. Kubernetes cannot raise the file
+  descriptor limit of a pod, a node often gives 1024, and the default of 1000
+  connections does not fit in that.
+- The image name is `axum-1:local`, which a node must already hold. For a
+  cluster that pulls, set the registry and a digest under `images` in an
+  overlay.
+
+`just k8s-test` starts k3s in a container with
+[@testcontainers/k3s](https://node.testcontainers.org/modules/k3s/), loads the
+image, applies `deploy/k8s` and asserts that the pod becomes ready and answers
+`/readyz`, that the Service serves the API, that the namespace rejects a
+privileged pod, and that another pod reaches the API but not the probe port.
+The test is in `tests/k8s` and needs Docker.
+
 ## API
 
 | Request | Success | Errors |
@@ -177,9 +214,11 @@ axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
 | `crates/workspace_checks/` | Tests that enforce the workspace rules listed below. |
 | `Dockerfile`, `.dockerignore` | The container image of the API. The build context is an allow list. |
 | `docker-compose.yml` | Runs the image with the settings the server needs. |
+| `deploy/k8s/` | The Kubernetes manifests of the API. |
+| `tests/k8s/` | A TypeScript test that deploys `deploy/k8s` to k3s in a container. |
 | `.hadolint.yaml`, `trivy.yaml`, `.dockleignore`, `mise.toml` | The configuration and the pinned versions of the image linters. |
 | `.github/workflows/ci.yml` | Runs `just check` and `just test` on each pull request. |
-| `.github/workflows/docker.yml` | Runs `just docker-lint` and `just docker-scan` on each pull request and once a week. |
+| `.github/workflows/docker.yml` | Runs `just docker-lint`, `just docker-scan` and `just k8s-test` on each pull request and once a week. |
 | `docs/workspace-checklist.md` | The conventions this workspace follows. |
 
 Shared versions, dependencies and lint levels live in the root `Cargo.toml`.
@@ -201,12 +240,13 @@ just fix          # apply cargo fix and clippy --fix, then format
 ```
 
 The container recipes need Docker and [mise](https://mise.jdx.dev), which
-installs the versions of hadolint, trivy and dockle that `mise.toml` pins:
+installs the versions of hadolint, trivy, dockle and bun that `mise.toml` pins:
 
 ```sh
 just docker-build # build the image as axum-1:local
-just docker-lint  # hadolint, then trivy on the Dockerfile and on Cargo.lock
+just docker-lint  # hadolint, then trivy on the Dockerfile, the manifests and the lockfiles
 just docker-scan  # build the image, then trivy and dockle on it
+just k8s-test     # deploy deploy/k8s to k3s in a container and assert that it answers
 ```
 
 When `rust-toolchain.toml` changes, change the `FROM` line and
