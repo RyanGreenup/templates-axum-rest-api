@@ -9,12 +9,16 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use thiserror::Error;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-/// The time the server has to answer. A probe handler does no work, so a server that needs longer
-/// is not healthy.
+/// The time the connection has to open. The server is on this machine or next to it, so a
+/// connect that needs longer goes to an address that drops it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The time the server has to answer on an open connection. A probe handler does no work, so a
+/// server that needs longer is not healthy.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The most bytes of the answer that are read. The status line is in the first few.
@@ -24,7 +28,7 @@ const ANSWER_LIMIT: u64 = 1024;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ReadyError {
-    /// No server listens on the address, or the connection broke.
+    /// No server listens on the address, the connection did not open in one second, or it broke.
     #[error("failed to ask the probe listener on {addr}")]
     Unreachable {
         /// The address that was asked.
@@ -39,7 +43,14 @@ pub enum ReadyError {
         /// The address that was asked.
         addr: SocketAddr,
     },
-    /// The server answered with a status other than `200`. It answers `503` while it shuts down.
+    /// The server closed the connection and sent nothing.
+    #[error("the probe listener on {addr} closed the connection with no answer")]
+    Closed {
+        /// The address that was asked.
+        addr: SocketAddr,
+    },
+    /// The server answered with a status other than `200`, or with a line that is not HTTP. It
+    /// answers `503` while it shuts down.
     #[error("the server on {addr} is not ready: {status_line}")]
     NotReady {
         /// The address that was asked.
@@ -58,8 +69,9 @@ pub enum ReadyError {
 ///
 /// # Errors
 ///
-/// Fails if the server is not reachable, does not answer in two seconds, or answers with a status
-/// other than `200`.
+/// Fails if the connection does not open in one second, if the server does not send a status
+/// line in two more, or if that line is not an HTTP `200`. Only the first line of the answer is
+/// read, so a peer that keeps the connection open does not delay the result.
 ///
 /// # Examples
 ///
@@ -72,17 +84,31 @@ pub enum ReadyError {
 /// ```
 pub async fn check_ready(probes: SocketAddr) -> Result<(), ReadyError> {
     let addr = reachable(probes);
-    let status_line = match timeout(ANSWER_TIMEOUT, status_line(addr)).await {
-        Ok(Ok(status_line)) => status_line,
+    let stream = match timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await {
+        Ok(Ok(stream)) => stream,
         Ok(Err(source)) => return Err(ReadyError::Unreachable { addr, source }),
-        Err(_) => return Err(ReadyError::NoAnswer { addr }),
+        Err(_) => {
+            let source = io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("no connection in {} second", CONNECT_TIMEOUT.as_secs()),
+            );
+            return Err(ReadyError::Unreachable { addr, source });
+        }
     };
-    // `HTTP/1.1 200 OK`: the status is the second word.
-    if status_line.split_whitespace().nth(1) == Some("200") {
+    let status_line = answer(stream, addr).await?;
+    if is_ok(&status_line) {
         Ok(())
     } else {
         Err(ReadyError::NotReady { addr, status_line })
     }
+}
+
+/// True for the status line of an HTTP/1 answer with the status `200`, such as
+/// `HTTP/1.1 200 OK`.
+fn is_ok(status_line: &str) -> bool {
+    let mut words = status_line.split_whitespace();
+    let version = words.next().unwrap_or_default();
+    version.starts_with("HTTP/1.") && words.next() == Some("200")
 }
 
 /// The address to connect to for a listener that was bound to `listening`.
@@ -95,15 +121,27 @@ fn reachable(listening: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, listening.port())
 }
 
-/// Sends the request and returns the first line of the answer.
-async fn status_line(addr: SocketAddr) -> io::Result<String> {
-    let mut stream = TcpStream::connect(addr).await?;
+/// Sends the request on an open connection and returns the first line of the answer, within
+/// [`ANSWER_TIMEOUT`].
+async fn answer(stream: TcpStream, addr: SocketAddr) -> Result<String, ReadyError> {
+    match timeout(ANSWER_TIMEOUT, first_line(stream, addr)).await {
+        Ok(Ok(line)) if line.is_empty() => Err(ReadyError::Closed { addr }),
+        Ok(Ok(line)) => Ok(line),
+        Ok(Err(source)) => Err(ReadyError::Unreachable { addr, source }),
+        Err(_) => Err(ReadyError::NoAnswer { addr }),
+    }
+}
+
+/// Reads up to the first line feed and no further: the peer may keep the connection open after
+/// its answer, or reset it. The line is empty if the peer closed the connection and sent nothing.
+async fn first_line(mut stream: TcpStream, addr: SocketAddr) -> io::Result<String> {
     let request = format!("GET /readyz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await?;
-    let mut answer = Vec::new();
-    stream.take(ANSWER_LIMIT).read_to_end(&mut answer).await?;
-    let answer = String::from_utf8_lossy(&answer);
-    Ok(answer.lines().next().unwrap_or_default().to_owned())
+    let mut line = Vec::new();
+    BufReader::new(stream.take(ANSWER_LIMIT))
+        .read_until(b'\n', &mut line)
+        .await?;
+    Ok(String::from_utf8_lossy(&line).trim_end().to_owned())
 }
 
 #[cfg(test)]
@@ -186,9 +224,40 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_that_is_not_http_is_not_ready() {
+        // The second word is `200`, and the line is still not an HTTP status line.
+        let addr = answering("220 200 ready\r\n").await;
+        let error = check_ready(addr).await.unwrap_err();
+        assert!(
+            matches!(&error, ReadyError::NotReady { status_line, .. } if status_line == "220 200 ready"),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_with_no_answer_has_its_own_error() {
         let addr = answering("").await;
         let error = check_ready(addr).await.unwrap_err();
-        assert!(matches!(error, ReadyError::NotReady { .. }), "{error:?}");
+        assert!(matches!(error, ReadyError::Closed { .. }), "{error:?}");
+        assert!(error.to_string().ends_with("with no answer"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_200_is_ready_while_the_peer_keeps_the_connection_open() {
+        let listener = TcpListener::bind(ANY_LOCAL_PORT).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (close, closed) = oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\n").await.unwrap();
+            // Like a proxy that ignores `Connection: close`.
+            let _ = closed.await;
+        });
+        // Far below the answer timeout: the check does not wait for the end of the stream.
+        timeout(Duration::from_millis(500), check_ready(addr))
+            .await
+            .expect("the check waited for the peer to close")
+            .unwrap();
+        drop(close);
     }
 
     #[tokio::test]
@@ -206,16 +275,40 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_server_that_does_not_answer_times_out() {
+    #[tokio::test]
+    async fn a_server_that_accepts_and_does_not_answer_times_out() {
         let listener = TcpListener::bind(ANY_LOCAL_PORT).await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let (accepted, was_accepted) = oneshot::channel::<()>();
         tokio::spawn(async move {
             let _open = listener.accept().await.unwrap();
+            accepted.send(()).unwrap();
             pending::<()>().await;
         });
-        let error = check_ready(addr).await.unwrap_err();
+        let stream = TcpStream::connect(addr).await.unwrap();
+        was_accepted.await.unwrap();
+
+        // Paused only now, with the connection open on both ends: the one timer that the clock
+        // can jump to is the answer timeout.
+        tokio::time::pause();
+        let error = answer(stream, addr).await.unwrap_err();
         assert!(matches!(error, ReadyError::NoAnswer { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn only_an_http_200_status_line_is_ok() {
+        for line in ["HTTP/1.1 200 OK", "HTTP/1.0 200 OK", "HTTP/1.1 200"] {
+            assert!(is_ok(line), "{line}");
+        }
+        for line in [
+            "HTTP/1.1 503 Service Unavailable",
+            "HTTP/1.1 2000 OK",
+            "220 200 ready",
+            "200",
+            "",
+        ] {
+            assert!(!is_ok(line), "{line}");
+        }
     }
 
     #[test]

@@ -139,7 +139,9 @@ USER 10001:0
 # the variables above. /readyz fails after SIGTERM, so a container that drains
 # shows as unhealthy and a proxy that reads the health status stops routing to
 # it.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --start-interval=1s --retries=3 \
+# The command gives up after three seconds at most, so the timeout here never
+# cuts it off before it can say why it failed.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --start-interval=1s --retries=3 \
     CMD ["/usr/local/bin/axum-1", "ready"]
 
 # The server handles SIGTERM itself and starts no child process, so it runs as

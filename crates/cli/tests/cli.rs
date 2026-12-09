@@ -1,5 +1,6 @@
 //! End-to-end tests that run the compiled `axum-1` binary.
 
+use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
@@ -10,8 +11,21 @@ const NAME: &str = "axum-1";
 /// Path to the binary, which cargo builds before integration tests run.
 const BIN: &str = env!("CARGO_BIN_EXE_axum-1");
 
+/// The binary, without the `AXUM_1_*` variables of the shell that runs the
+/// tests. Each flag falls back to one, so an inherited variable would change
+/// what a test sees.
+fn command() -> Command {
+    let mut command = Command::new(BIN);
+    for (name, _) in env::vars_os() {
+        if name.to_string_lossy().starts_with("AXUM_1_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 fn cli(arguments: &[&str]) -> Output {
-    Command::new(BIN).args(arguments).output().unwrap()
+    command().args(arguments).output().unwrap()
 }
 
 fn stdout(output: &Output) -> String {
@@ -38,7 +52,7 @@ impl Serving {
     /// Starts the server on ports that the operating system selects and
     /// waits until it prints its addresses.
     fn start() -> Self {
-        let mut child = Command::new(BIN)
+        let mut child = command()
             .args(["serve", "--port", "0", "--probe-port", "0"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -152,6 +166,19 @@ fn ready_fails_when_no_server_listens() {
         )),
         "{stderr}"
     );
+}
+
+#[test]
+fn ready_takes_the_address_from_the_variables_of_serve() {
+    let server = Serving::start();
+    let (host, port) = server.probe_authority.rsplit_once(':').unwrap();
+    let output = command()
+        .arg("ready")
+        .env("AXUM_1_HOST", host)
+        .env("AXUM_1_PROBE_PORT", port)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
 }
 
 #[test]

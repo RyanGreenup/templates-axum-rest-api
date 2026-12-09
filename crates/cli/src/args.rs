@@ -8,6 +8,13 @@ use clap::{ArgAction, Args, Parser, Subcommand};
 use clap_complete::Shell;
 use http_server::{Limits, SocketAddrs};
 
+// `serve` listens on the probe address and `ready` asks it. Both take it from
+// these, so that the two commands cannot come to disagree.
+const HOST_VARIABLE: &str = "AXUM_1_HOST";
+const DEFAULT_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+const PROBE_PORT_VARIABLE: &str = "AXUM_1_PROBE_PORT";
+const DEFAULT_PROBE_PORT: u16 = 3001;
+
 #[derive(Debug, Parser)]
 #[command(version, about, arg_required_else_help = true)]
 pub(crate) struct Cli {
@@ -37,7 +44,7 @@ pub(crate) enum Command {
 #[derive(Debug, Args)]
 pub(crate) struct Serve {
     /// Address to listen on
-    #[arg(long, env = "AXUM_1_HOST", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    #[arg(long, env = HOST_VARIABLE, default_value_t = DEFAULT_HOST)]
     host: IpAddr,
 
     /// Port to listen on, 0 lets the operating system select one
@@ -46,7 +53,7 @@ pub(crate) struct Serve {
 
     /// Port for /livez, /readyz and /metrics, on the same address. Keep it
     /// away from clients
-    #[arg(long, env = "AXUM_1_PROBE_PORT", default_value_t = 3001)]
+    #[arg(long, env = PROBE_PORT_VARIABLE, default_value_t = DEFAULT_PROBE_PORT)]
     probe_port: u16,
 
     /// Connections open at once, the rest wait in the queue of the socket
@@ -150,11 +157,11 @@ impl Serve {
 pub(crate) struct Ready {
     /// Address the server listens on, an unspecified one such as 0.0.0.0
     /// is asked on loopback
-    #[arg(long, env = "AXUM_1_HOST", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    #[arg(long, env = HOST_VARIABLE, default_value_t = DEFAULT_HOST)]
     host: IpAddr,
 
     /// Port of the probes of the server
-    #[arg(long, env = "AXUM_1_PROBE_PORT", default_value_t = 3001)]
+    #[arg(long, env = PROBE_PORT_VARIABLE, default_value_t = DEFAULT_PROBE_PORT)]
     probe_port: u16,
 }
 
@@ -235,6 +242,19 @@ mod tests {
             probes: "[::1]:9000".parse().unwrap(),
         };
         assert_eq!(serve.addrs(), expected);
+    }
+
+    #[test]
+    fn ready_asks_by_default_where_serve_listens_by_default() {
+        let Command::Serve(serve) = Cli::try_parse_from(["axum-1", "serve"]).unwrap().command
+        else {
+            panic!("not the serve command");
+        };
+        let Command::Ready(ready) = Cli::try_parse_from(["axum-1", "ready"]).unwrap().command
+        else {
+            panic!("not the ready command");
+        };
+        assert_eq!(ready.probes(), serve.addrs().probes);
     }
 
     #[test]
