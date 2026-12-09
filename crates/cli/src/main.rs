@@ -10,7 +10,7 @@ use std::io;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
-use http_server::{BindError, Listeners, SocketAddrs, serve, shutdown_signal};
+use http_server::{Listeners, SocketAddrs, check_ready, serve, shutdown_signal};
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::args::{Cli, Command};
@@ -22,13 +22,13 @@ async fn main() -> ExitCode {
     match run(cli.command).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            report(&error);
+            report(error.as_ref());
             ExitCode::FAILURE
         }
     }
 }
 
-async fn run(command: Command) -> Result<(), BindError> {
+async fn run(command: Command) -> Result<(), Box<dyn Error>> {
     match command {
         Command::Serve(args) => {
             let app = axum_1::app();
@@ -41,6 +41,7 @@ async fn run(command: Command) -> Result<(), BindError> {
                 .with_graceful_shutdown(shutdown_signal())
                 .await;
         }
+        Command::Ready(args) => check_ready(args.probes()).await?,
         Command::Completions { shell } => {
             clap_complete::generate(
                 shell,

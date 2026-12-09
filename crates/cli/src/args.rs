@@ -23,6 +23,8 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Start the HTTP server and run it until Ctrl+C or SIGTERM
     Serve(Serve),
+    /// Ask a running server if it is ready, and exit with 0 if it is
+    Ready(Ready),
     /// Print shell completions to stdout
     #[command(hide = true)]
     Completions {
@@ -140,6 +142,28 @@ impl Serve {
     }
 }
 
+/// Readiness
+///
+/// Takes the address from the same variables as `serve`, this ensures health check
+/// in the environment of the server doesn't need any arguments.
+#[derive(Debug, Args)]
+pub(crate) struct Ready {
+    /// Address the server listens on, an unspecified one such as 0.0.0.0
+    /// is asked on loopback
+    #[arg(long, env = "AXUM_1_HOST", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    host: IpAddr,
+
+    /// Port of the probes of the server
+    #[arg(long, env = "AXUM_1_PROBE_PORT", default_value_t = 3001)]
+    probe_port: u16,
+}
+
+impl Ready {
+    pub(crate) fn probes(&self) -> SocketAddr {
+        SocketAddr::new(self.host, self.probe_port)
+    }
+}
+
 fn seconds(text: &str) -> Result<Duration, ParseIntError> {
     text.parse().map(Duration::from_secs)
 }
@@ -211,5 +235,15 @@ mod tests {
             probes: "[::1]:9000".parse().unwrap(),
         };
         assert_eq!(serve.addrs(), expected);
+    }
+
+    #[test]
+    fn ready_asks_the_probe_port_of_the_host() {
+        let cli =
+            Cli::try_parse_from(["axum-1", "ready", "--host=::", "--probe-port=9000"]).unwrap();
+        let Command::Ready(ready) = cli.command else {
+            panic!("not the ready command");
+        };
+        assert_eq!(ready.probes(), "[::]:9000".parse().unwrap());
     }
 }

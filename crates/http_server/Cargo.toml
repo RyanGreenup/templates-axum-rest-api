@@ -13,7 +13,8 @@ hyper-util = { workspace = true, features = ["http1", "server-graceful", "servic
 rustix = { workspace = true, features = ["process"] }
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "sync", "time"] }
+# `io-util` writes and reads the request of `check_ready`.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 # `limit` and `load-shed` bound the requests in progress and refuse the excess.
 tower = { workspace = true, features = ["limit", "load-shed", "timeout", "util"] }
 tower-http = { workspace = true, features = ["catch-panic", "trace"] }
@@ -21,7 +22,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+# `test-util` pauses the clock, so a timeout test does not wait.
+tokio = { workspace = true, features = ["test-util"] }
 workspace_checks.workspace = true
 
 [lints]

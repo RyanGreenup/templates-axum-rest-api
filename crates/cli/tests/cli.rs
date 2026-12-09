@@ -129,6 +129,32 @@ fn serve_answers_probes_on_their_own_port() {
 }
 
 #[test]
+fn ready_succeeds_against_a_serving_server() {
+    let server = Serving::start();
+    let (host, port) = server.probe_authority.rsplit_once(':').unwrap();
+    let output = cli(&["ready", "--host", host, "--probe-port", port]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty());
+}
+
+#[test]
+fn ready_fails_when_no_server_listens() {
+    // Bind and drop, so that the port is free and nothing listens on it.
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port().to_string();
+    drop(free);
+    let output = cli(&["ready", "--probe-port", &port]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains(&format!(
+            "error: failed to ask the probe listener on 127.0.0.1:{port}"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn serve_fails_on_a_port_in_use() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port().to_string();

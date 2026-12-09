@@ -12,6 +12,9 @@
 //! - a shutdown that fails the readiness probe first and then drains, see
 //!   [`Serve::with_graceful_shutdown`].
 //!
+//! [`check_ready`] is the client side of `/readyz`, for a health check in a container image that
+//! holds only the server binary.
+//!
 //! > [!NOTE]
 //! > Do not route clients to the probe port.
 //!
@@ -46,10 +49,12 @@
 
 mod limits;
 mod listeners;
+mod ready_check;
 mod serve;
 mod shutdown_signal;
 
 pub use crate::limits::Limits;
 pub use crate::listeners::{BindError, Listeners, SocketAddrs};
+pub use crate::ready_check::{ReadyError, check_ready};
 pub use crate::serve::{Serve, WithGracefulShutdown, serve};
 pub use crate::shutdown_signal::shutdown_signal;
