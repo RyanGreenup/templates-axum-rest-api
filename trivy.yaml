@@ -1,0 +1,19 @@
+# Trivy configuration, shared by every mode. Run with `just docker-lint`
+# (`trivy config`, `trivy fs`) and `just docker-scan` (`trivy image`).
+# Reference: https://trivy.dev/latest/docs/references/configuration/config-file/
+
+exit-code: 1
+
+severity:
+  - HIGH
+  - CRITICAL
+
+vulnerability:
+  # A vulnerability with no fixed release cannot be fixed by a bump.
+  ignore-unfixed: true
+
+scan:
+  skip-dirs:
+    - "**/target"
+
+# Suppress a finding only in .trivyignore, with a comment that gives the reason.

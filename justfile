@@ -56,3 +56,29 @@ fix:
   # clippy's suggestions, the aggressive pass
   cargo clippy --fix --workspace --all-targets --all-features --allow-dirty --allow-staged
   cargo fmt --all
+
+# build the container image of the API
+docker-build tag="axum-1:local":
+  docker build -f Dockerfile --target runtime -t '{{ tag }}' .
+
+# hadolint on every Dockerfile, then trivy on the build config and the lockfile (needs mise)
+docker-lint:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  find . -type f \( -name Dockerfile -o -name '*.Dockerfile' \) -not -path './target/*' -print0 \
+    | xargs -0 mise exec -- hadolint
+  mise exec -- trivy config .
+  mise exec -- trivy fs --scanners vuln .
+
+# build the image as ci/api:scan, then trivy and dockle on it (needs mise)
+docker-scan: (docker-build "ci/api:scan")
+  #!/usr/bin/env bash
+  set -uo pipefail
+  # Run both scanners, also when the first one fails, so that one run reports
+  # every problem.
+  # trivy finds no package in this image: it holds one stripped binary. The
+  # dependencies are scanned from Cargo.lock, by `cargo deny` and `docker-lint`.
+  failed=0
+  mise exec -- trivy image ci/api:scan || failed=1
+  mise exec -- dockle --exit-code 1 --exit-level warn ci/api:scan || failed=1
+  exit "$failed"

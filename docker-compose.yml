@@ -1,0 +1,66 @@
+# Runs the `axum-1` API from the image that the Dockerfile builds.
+#
+#   docker compose up --build --wait   # start, and wait for the health check
+#   curl http://127.0.0.1:3000/users
+#   docker compose down
+#
+# The server has no TLS and no limit per client. For anything but local use,
+# put a reverse proxy in front and do not publish the port to the network.
+
+name: axum-1
+
+services:
+  api:
+    image: axum-1:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+
+    # The API only, and only on the loopback address of the host. The probe
+    # port (3001) has /metrics and is not published: other services on the
+    # Compose network reach it as `api:3001`. Set AXUM_1_PUBLISHED_PORT to
+    # move the host port.
+    ports:
+      - "127.0.0.1:${AXUM_1_PUBLISHED_PORT:-3000}:3000"
+
+    # The limits of the server, see the table in README.md. The image sets
+    # the host and the two ports. Never set AXUM_1_HOST to a loopback
+    # address here: the published port could not reach the server.
+    environment:
+      AXUM_1_MAX_CONNECTIONS: ${AXUM_1_MAX_CONNECTIONS:-1000}
+      AXUM_1_MAX_REQUESTS: ${AXUM_1_MAX_REQUESTS:-500}
+      AXUM_1_REQUEST_TIMEOUT: ${AXUM_1_REQUEST_TIMEOUT:-10}
+      AXUM_1_SHUTDOWN_DELAY: ${AXUM_1_SHUTDOWN_DELAY:-5}
+      AXUM_1_SHUTDOWN_TIMEOUT: ${AXUM_1_SHUTDOWN_TIMEOUT:-20}
+
+    # The server refuses to start if it cannot hold AXUM_1_MAX_CONNECTIONS
+    # connections open, and a container often starts with a soft limit of
+    # 1024 file descriptors. Keep this above the connection limit plus 48.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+    # The longest shutdown is the shutdown delay plus the shutdown timeout
+    # plus one second: 26 seconds with the defaults. Docker kills the process
+    # after 10 seconds unless this says otherwise.
+    stop_grace_period: 30s
+
+    restart: unless-stopped
+
+    # The health check is the one of the image: `axum-1 ready`.
+
+    # The image has one binary that writes no file and needs no privilege.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # One log line per request goes to stderr. Bound what Docker keeps.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

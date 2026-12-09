@@ -88,6 +88,11 @@ handlers are.
 
 The probes and the metrics are not logged.
 
+`axum-1 ready` asks `/readyz` of a running server and exits with `0` on a
+`200`. It reads `AXUM_1_HOST` and `AXUM_1_PROBE_PORT` like `serve` does, and
+asks an address such as `0.0.0.0` on loopback. It is the health check of the
+container image, which has no `curl`.
+
 On Ctrl+C or `SIGTERM` the server shuts down in four steps:
 
 1. `/readyz` fails for the shutdown delay. The API still accepts and
@@ -112,6 +117,34 @@ balancer sends on it at that instant is reset. A balancer does not retry a
 request that is not safe to repeat, such as a `POST`. This is why the delay
 must outlast the time the balancer needs to stop using the server, and not only
 the time to see one failed probe.
+
+## Container
+
+```sh
+docker compose up --build --wait   # start, and wait for the health check
+curl http://127.0.0.1:3000/users
+docker compose down
+```
+
+The `Dockerfile` builds a static binary and puts it on `scratch`: the image
+holds that one file, and runs it as user `10001` with a read-only root file
+system. `docker-compose.yml` publishes the API on `127.0.0.1:3000` and keeps
+the probe port inside the Compose network.
+
+Two settings of the container matter to the server, and `docker-compose.yml`
+has both. With a plain `docker run`, pass them yourself:
+
+```sh
+docker run --rm -p 127.0.0.1:3000:3000 --ulimit nofile=65536 --stop-timeout 30 axum-1:local
+```
+
+- `--ulimit nofile`: a container often starts with a soft limit of 1024 file
+  descriptors, and the server does not start if `--max-connections` does not
+  fit in it.
+- `--stop-timeout`: Docker kills a container 10 seconds after `SIGTERM`, and
+  the shutdown takes up to 26 seconds with the default limits.
+
+The image sets `AXUM_1_HOST=0.0.0.0`. Publish port 3000 only.
 
 ## API
 
@@ -142,7 +175,11 @@ axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
 | `crates/axum_1/` | The application: the `/users` API as a plain axum `Router`, testable without a socket. |
 | `crates/http_server/` | How a `Router` is served: `Listeners::bind` and `serve`, which stand in for `TcpListener::bind` and `axum::serve` and add the limits, the probes and the graceful shutdown. |
 | `crates/workspace_checks/` | Tests that enforce the workspace rules listed below. |
+| `Dockerfile`, `.dockerignore` | The container image of the API. The build context is an allow list. |
+| `docker-compose.yml` | Runs the image with the settings the server needs. |
+| `.hadolint.yaml`, `trivy.yaml`, `.dockleignore`, `mise.toml` | The configuration and the pinned versions of the image linters. |
 | `.github/workflows/ci.yml` | Runs `just check` and `just test` on each pull request. |
+| `.github/workflows/docker.yml` | Runs `just docker-lint` and `just docker-scan` on each pull request and once a week. |
 | `docs/workspace-checklist.md` | The conventions this workspace follows. |
 
 Shared versions, dependencies and lint levels live in the root `Cargo.toml`.
@@ -162,6 +199,19 @@ just check-test   # both; run this before every merge
 just check-delta  # check-test, scoped to crates changed since main
 just fix          # apply cargo fix and clippy --fix, then format
 ```
+
+The container recipes need Docker and [mise](https://mise.jdx.dev), which
+installs the versions of hadolint, trivy and dockle that `mise.toml` pins:
+
+```sh
+just docker-build # build the image as axum-1:local
+just docker-lint  # hadolint, then trivy on the Dockerfile and on Cargo.lock
+just docker-scan  # build the image, then trivy and dockle on it
+```
+
+When `rust-toolchain.toml` changes, change the `FROM` line and
+`RUSTUP_TOOLCHAIN` in the `Dockerfile` too. The image build fails until they
+agree.
 
 ## Adding a crate
 
@@ -242,3 +292,4 @@ In `crates/http_server` the modules are:
 | `probes` | The `/livez`, `/readyz` and `/metrics` router. |
 | `readiness` | The one-way switch that `/readyz` and the request policy read. |
 | `shutdown_signal` | Ctrl+C and `SIGTERM`. |
+| `ready_check` | `check_ready`, the client of `/readyz` behind `axum-1 ready`. |

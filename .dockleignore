@@ -1,0 +1,6 @@
+# Dockle findings that do not apply. Run with `just docker-scan`.
+# Each entry has its reason.
+
+# CIS-DI-0005, enable Docker Content Trust: every FROM in the Dockerfile is
+# pinned by digest, which fixes the content without a trust server.
+CIS-DI-0005

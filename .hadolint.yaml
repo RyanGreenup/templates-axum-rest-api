@@ -1,0 +1,12 @@
+# hadolint configuration. Run with `just docker-lint`.
+# Reference: https://github.com/hadolint/hadolint#configure
+
+# Any finding fails the run, also one of the lowest severity.
+failure-threshold: info
+
+# A FROM from another registry fails. `scratch` is not a registry image.
+trustedRegistries:
+  - docker.io
+
+# Do not disable a rule here. Suppress it on the instruction, with
+# `# hadolint ignore=<rule>` on the line above and a comment with the reason.

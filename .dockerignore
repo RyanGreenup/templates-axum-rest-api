@@ -1,0 +1,15 @@
+# An allow list: the build context holds only what the Dockerfile reads. A new
+# file at the root, such as a `.env` or a key, stays out until a line here
+# lets it in.
+*
+
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+
+# A stray build directory or secret inside a crate stays out too.
+**/target
+**/.env*
+**/*.pem
+**/*.key
