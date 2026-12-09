@@ -1,0 +1,28 @@
+[package]
+name = "axum_openapi_spec_generator"
+description = "Work in progress: an OpenAPI 3.1 document from the handler types of an axum router"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+# The workspace declares no license. This crate keeps the one it came with.
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+axum.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# `uuid1` gives `Uuid` a schema, for the todo API in `tests/todo`.
+schemars = { workspace = true, features = ["uuid1"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+# `util` gives `oneshot`. `timeout` is the layer of the todo API.
+tower = { workspace = true, features = ["timeout", "util"] }
+tower-http = { workspace = true, features = ["trace"] }
+uuid = { workspace = true, features = ["serde", "v4"] }
+workspace_checks.workspace = true
+
+[lints]
+workspace = true

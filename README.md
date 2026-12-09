@@ -295,6 +295,7 @@ axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
 | `crates/cli/` | The `axum-1` binary. Parses arguments, owns the async runtime, hands the application to the server, prints the result. |
 | `crates/axum_1/` | The application: the `/users` API as a plain axum `Router`, testable without a socket. |
 | `crates/http_server/` | How a `Router` is served: `Listeners::bind` and `serve`, which stand in for `TcpListener::bind` and `axum::serve` and add the limits, the probes and the graceful shutdown. |
+| `crates/axum_openapi_spec_generator/` | Work in progress: an OpenAPI document from the handler types of an axum router. Nothing uses it yet; its README says what it does and what is left. |
 | `crates/workspace_checks/` | Tests that enforce the workspace rules listed below. |
 | `Dockerfile`, `.dockerignore` | The container image of the API. The build context is an allow list. |
 | `docker-compose.yml` | Runs the image with the settings the server needs. |
