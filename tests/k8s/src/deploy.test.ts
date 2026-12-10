@@ -1,9 +1,13 @@
-// Applies `deploy/k8s` to a k3s cluster in a container and asserts that the
-// API deploys, becomes ready and answers, under the `restricted` Pod Security
-// Standard and the NetworkPolicy of the manifests.
-//
-// Needs Docker. The first run builds the image and pulls k3s.
-
+/**
+ * Applies `deploy/k8s` to a k3s cluster
+ *
+ *
+ * This applies the manifests in a container and asserts that the
+ * API deploys, becomes ready and answers, under the `restricted` Pod Security
+ * Standard and the NetworkPolicy of the manifests.
+ *
+ * Needs Docker. The first run builds the image and pulls k3s.
+ */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -69,16 +73,12 @@ async function apiPod(): Promise<Pod> {
 }
 
 /**
- * Run `axum-1 ready` in a pod in another namespace and return its output.
+ * Run the workload in a pod in another namespace and return its output.
  *
  * The image has no other HTTP client. This command prints the response status
  * line or reports that no connection opened.
  */
-async function askFromAnotherPod(
-  name: string,
-  host: string,
-  port: number,
-): Promise<string> {
+async function askFromAnotherPod(name: string, host: string, port: number): Promise<string> {
   await kubectlOk(k3s, [
     "run",
     name,
@@ -123,10 +123,7 @@ async function diagnostics(): Promise<string> {
 
 beforeAll(async () => {
   // The image of the Dockerfile, as `just docker-build` makes it.
-  await run(
-    ["docker", "build", "-f", "Dockerfile", "--target", "runtime", "-t", IMAGE, "."],
-    repo,
-  );
+  await run(["docker", "build", "-f", "Dockerfile", "--target", "runtime", "-t", IMAGE, "."], repo);
 
   const scratch = await mkdtemp(join(tmpdir(), "axum-1-k8s-"));
   try {
@@ -163,7 +160,13 @@ describe("the manifests in deploy/k8s", () => {
     // `warn: restricted` in the namespace makes the API server answer with a
     // warning for a pod template that the newest standard would reject.
     expect(applied).not.toContain("Warning");
-    for (const kind of ["namespace", "serviceaccount", "service", "deployment.apps", "networkpolicy.networking.k8s.io"]) {
+    for (const kind of [
+      "namespace",
+      "serviceaccount",
+      "service",
+      "deployment.apps",
+      "networkpolicy.networking.k8s.io",
+    ]) {
       expect(applied).toContain(`${kind}/axum-1 created`);
     }
   });
@@ -195,7 +198,13 @@ describe("the manifests in deploy/k8s", () => {
 
     const namespace = await json<{ metadata: Metadata }>(["get", "namespace", NAMESPACE]);
     const { items } = await json<{ items: { kind: string; metadata: Metadata }[] }>(
-      ns(["get", "serviceaccount/axum-1", "service/axum-1", "deployment/axum-1", "networkpolicy/axum-1"]),
+      ns([
+        "get",
+        "serviceaccount/axum-1",
+        "service/axum-1",
+        "deployment/axum-1",
+        "networkpolicy/axum-1",
+      ]),
     );
     expect(items).toHaveLength(4);
     for (const object of [namespace, ...items, await apiPod()]) {
@@ -263,9 +272,9 @@ describe("the manifests in deploy/k8s", () => {
   });
 
   test("serve the API through the Service", async () => {
-    const endpoints = await json<{ items: { endpoints?: { conditions?: { ready?: boolean } }[] }[] }>(
-      ns(["get", "endpointslices", "-l", "kubernetes.io/service-name=axum-1"]),
-    );
+    const endpoints = await json<{
+      items: { endpoints?: { conditions?: { ready?: boolean } }[] }[];
+    }>(ns(["get", "endpointslices", "-l", "kubernetes.io/service-name=axum-1"]));
     const ready = endpoints.items.flatMap((slice) => slice.endpoints ?? []);
     expect(ready.map((endpoint) => endpoint.conditions?.ready)).toEqual([true]);
 
@@ -291,14 +300,23 @@ describe("the namespace", () => {
         ...pod.spec,
         containers: pod.spec.containers.map((container) => ({
           ...container,
-          securityContext: { ...container.securityContext, privileged: true, allowPrivilegeEscalation: true },
+          securityContext: {
+            ...container.securityContext,
+            privileged: true,
+            allowPrivilegeEscalation: true,
+          },
         })),
       },
     };
     await k3s.copyContentToContainer([
       { content: JSON.stringify(privileged), target: "/tmp/not-restricted.json" },
     ]);
-    const result = await kubectl(k3s, ["create", "--dry-run=server", "-f", "/tmp/not-restricted.json"]);
+    const result = await kubectl(k3s, [
+      "create",
+      "--dry-run=server",
+      "-f",
+      "/tmp/not-restricted.json",
+    ]);
     expect(result.exitCode).not.toBe(0);
     expect(result.output).toContain('violates PodSecurity "restricted:v1.35"');
   });

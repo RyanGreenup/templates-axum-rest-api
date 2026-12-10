@@ -4,16 +4,36 @@ import { K3sContainer, type StartedK3sContainer } from "@testcontainers/k3s";
 // run leaves behind. It mounts the Docker socket, and it does not start on a
 // host where SELinux keeps a container from that socket. The cluster is
 // stopped in `afterAll`. After a run that was killed, find what is left with
-// `docker ps --filter label=axum-1.k8s-e2e=true`.
+// .
+/**
+ * Don't reap [^7301ed2] crashed containers
+ *
+ * It mounts the Docker socket and can't start on a host with SELinux which keeps a
+ * container from that socket. If this is left enabled on an SeLinux machine the
+ * cluster is stopped in `afterAll`
+ *
+ * You're on the hook for cleaning up by running and actioning:
+ *
+ * ```sh
+ * docker ps --filter label=axum-1.k8s-e2e=true
+ * ```
+ *
+ * [^7301ed2]:
+ *     Yeah, as in Death Note
+ */
 process.env.TESTCONTAINERS_RYUK_DISABLED ??= "true";
 
-/** Define the k3s image whose minor version matches `pod-security.kubernetes.io/enforce-version` in `deploy/k8s/namespace.yaml`. */
+/**
+ * The k3s image to use.
+ *
+ * Minor version must match `pod-security.kubernetes.io/enforce-version` in `deploy/k8s/namespace.yaml`.
+ */
 export const K3S_IMAGE = "rancher/k3s:v1.35.8-k3s1";
 
 /**
- * Define a k3s container with a private cgroup namespace, as k3d does.
+ * Define a k3s container with a private `cgroup` namespace, as k3d does.
  *
- * The stock module shares the host cgroup namespace and bind-mounts
+ * The stock module shares the host `cgroup` namespace and bind-mounts
  * `/sys/fs/cgroup`. On cgroup v2 hosts with Docker's systemd cgroup driver,
  * this causes the kubelet to repeatedly recreate pod sandboxes.
  */
@@ -51,10 +71,7 @@ export interface Result {
  *
  * The host needs no kubectl, and its active context is not used.
  */
-export async function kubectl(
-  k3s: StartedK3sContainer,
-  args: string[],
-): Promise<Result> {
+export async function kubectl(k3s: StartedK3sContainer, args: string[]): Promise<Result> {
   return k3s.exec([
     "kubectl",
     "--kubeconfig=/etc/rancher/k3s/k3s.yaml",
@@ -64,10 +81,7 @@ export async function kubectl(
 }
 
 /** Run `kubectl` and throw with its output if the command fails. */
-export async function kubectlOk(
-  k3s: StartedK3sContainer,
-  args: string[],
-): Promise<string> {
+export async function kubectlOk(k3s: StartedK3sContainer, args: string[]): Promise<string> {
   const { exitCode, output } = await kubectl(k3s, args);
   if (exitCode !== 0) {
     throw new Error(`kubectl ${args.join(" ")} failed (${exitCode}):\n${output}`);
@@ -84,8 +98,6 @@ export async function run(command: string[], cwd: string): Promise<void> {
     child.exited,
   ]);
   if (exitCode !== 0) {
-    throw new Error(
-      `${command.join(" ")} failed (${exitCode}):\n${stdout}${stderr}`,
-    );
+    throw new Error(`${command.join(" ")} failed (${exitCode}):\n${stdout}${stderr}`);
   }
 }
