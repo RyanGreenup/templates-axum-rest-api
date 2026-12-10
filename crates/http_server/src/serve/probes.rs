@@ -1,18 +1,22 @@
-//! The routes that a load balancer, an orchestrator and a metrics scraper
-//! call. They are a router of their own, for a listener of their own.
+//! Health endpoints
 //!
-//! - `GET /livez` says that the process answers. A failure means: restart it.
-//! - `GET /readyz` says that the process wants traffic. A failure means: stop
-//!   routing to it, and leave it alone.
-//! - `GET /metrics` says how full the API listener is, in the text format
-//!   that Prometheus reads.
+//! These routes must be independent of the API so under resource contention they
+//! can communicate it, hence a separate listener. If they were on the same listener
+//! the health endpoints drop when they're most needed, worse still the orchestrator
+//! will restart them when they're hammered with requests, the very worst time to do
+//! so.
 //!
-//! Liveness and readiness are separate so that a server that drains before
-//! shutdown is taken out of rotation and not restarted.
+//! The routes that a load balancer / reverse proxy, an orchestrator and a metrics
+//! scraper call. They are on there own router to get there own listener.
 //!
-//! These routes must not share a listener with the API. A probe that waits
-//! behind the connection cap of the API fails when the server is busy, and
-//! the orchestrator then restarts a healthy process at the worst moment.
+//! - `GET /livez`
+//!   - process answers. A failure means: restart it.
+//! - `GET /readyz`
+//!   - The process wants traffic. A failure means: stop routing to it, and leave it alone.
+//! - `GET /metrics`
+//!   - How full the API listener is, in the Prometheus text format.
+//!
+//! Liveness and readiness are separate so that a server that drains before shutdown is taken out of rotation and not restarted.
 
 use axum::extract::State;
 use axum::http::{StatusCode, header};
@@ -63,9 +67,19 @@ async fn ready(State(observed): State<Observed>) -> (StatusCode, Json<Health>) {
     }
 }
 
-/// Two gauges need no metrics library. When `open` stays at `limit` the cap
-/// is the bottleneck. When requests are slow and `open` is far below `limit`,
-/// the handlers are.
+/// Reports how full the API listener is (Prometheus format).
+///
+///
+/// The body is two gauges, `open` and `limit`. Read them together. When `open`
+/// stays at `limit`, the cap is the bottleneck. When requests are slow and `open`
+/// is far below `limit`, the handlers are.
+///
+/// ## Notes
+///
+///
+/// This is just hand-rolled, two numbers don't justify a metrics library. If you're
+/// adding things here, and there's more than 3 or 4, just add a library before it
+/// bits us.
 async fn metrics(State(observed): State<Observed>) -> impl IntoResponse {
     let open = observed.api_places.open();
     let limit = observed.api_places.limit();

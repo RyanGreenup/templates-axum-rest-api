@@ -1,24 +1,41 @@
-//! A stand-in for `axum::serve` that keeps the server inside its resources.
+//! A tighter stand-in for `axum::serve` that ensures the server is well-behaved.
 //!
-//! [`Listeners::bind`] takes the place of `TcpListener::bind`, and [`serve`] takes the place of
-//! `axum::serve`. The application stays a plain `Router`. Serving it here adds, with no code in
-//! the application:
+//! This re-exposes a familiar API but ensures the server stays within it's resource bounds.
 //!
-//! - a cap on the open connections and on the requests in progress, and a timeout on each
-//!   request, all set by [`Limits`],
-//! - a JSON `500` for a handler that panics, and one log line per request,
-//! - `/livez`, `/readyz` and `/metrics` on a second listener with a port and queue of its own, so
-//!   that an overloaded API does not prevent the probes from communicating its status,
-//! - a shutdown that fails the readiness probe first and then drains, see
-//!   [`Serve::with_graceful_shutdown`].
+//! ## Usage
 //!
-//! [`check_ready`] is the client side of `/readyz`, for a health check in a container image that
-//! holds only the server binary.
+//! Change in spelling for the most part:
+//!
+//! | Here                | Axum                |
+//! | ------------------- | ------------------- |
+//! | [`Listeners::bind`] | `TcpListener::bind` |
+//! | [`serve`]           | `axum::serve`       |
+//!
+//! The application is still an ordinary `Router`. Serving it here adds, with no code in the application:                                                                |
+//!
+//! - A cap on the amount of and timeout on each, all set by [`Limits`]:
+//!   - Open connections
+//!   - The requests in progress
+//! - a JSON `500` for a handler that panics
+//! - One log line per request,
+//! - Probes
+//!   - `/livez`, `/readyz` and `/metrics`
+//!     - On a second listener with a port and queue of its own
+//!       - This ensures an overloaded API does not prevent the probes from communicating its status,
+//!         - Also restarting a server that's under high load is a great way to
+//!         trigger a feedback loop
+//! - A shutdown that fails the readiness probe first and then drains, see
+//! [`Serve::with_graceful_shutdown`].
+//!
+//! [`check_ready`] is the client side of `/readyz`, for a health check in a
+//! container image that only has the server binary.
 //!
 //! > [!NOTE]
 //! > Do not route clients to the probe port.
 //!
-//! This is built from stock hyper, hyper-util and tokio parts. It does not implement TLS: it
+//! This is built from stock hyper, hyper-util and tokio parts.
+//!
+//! It does not implement TLS: it
 //! expects a load balancer (e.g. ALB) or reverse proxy (e.g. Caddy) in front, which is where one
 //! should implement TLS, limits per client and some defence against slow clients.
 //!

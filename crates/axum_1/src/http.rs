@@ -1,6 +1,7 @@
-//! What every feature shares on the HTTP side: the error response and the extractors.
+//! Shared logic on the HTTP side
 //!
-//! Every response has a JSON body. An error has the form `{"error": "<message>"}`.
+//! Includes error responses and extractors. Every response has a JSON body. An
+//! error has the form `{"error": "<message>"}`.
 
 mod error;
 mod extract;

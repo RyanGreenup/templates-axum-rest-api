@@ -1,6 +1,6 @@
-//! The request policy that every route of the application is served behind.
+//! The request policy that guards every route of the application.
 //!
-//! Protection of a connection, e.g. the header timeout, is separate and lives in `connections`.
+//! `connections` protects each connection, e.g. with the header timeout.
 
 use std::any::Any;
 use std::num::NonZeroUsize;
@@ -24,11 +24,11 @@ use tracing::Level;
 
 use super::readiness::Readiness;
 
-/// Note that the limits per request are distinct from the limits of one connection.
+/// The limits on requests. `ConnectionTimeouts` holds the limits on a connection.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RequestLimits {
     pub(super) timeout: Duration,
-    /// Counted on all connections together.
+    /// Counts requests on all connections together.
     pub(super) max_in_progress: NonZeroUsize,
 }
 
@@ -40,7 +40,7 @@ pub(super) struct RequestLimits {
 /// - `503` after the request timeout
 /// - `Connection: close` once readiness is withdrawn
 pub(super) fn protect(app: Router, readiness: Readiness, limits: RequestLimits) -> Router {
-    // The first layer is the outermost, so the log line shows the status of a panic, of shed load
+    // The first layer is outermost, so the log line shows the status of a panic, of shed load
     // and of a timeout.
     app.layer(
         ServiceBuilder::new()
@@ -51,26 +51,31 @@ pub(super) fn protect(app: Router, readiness: Readiness, limits: RequestLimits) 
                 close_connection_once_not_ready,
             ))
             .layer(HandleErrorLayer::new(answer_503_when_rejected))
-            // The limit by itself would make a request wait for a free slot. With `load_shed` in
-            // front the request fails with a fast `503`, so the load balancer / reverse proxy can
+            // Alone, the limit makes a request wait for a free slot. `load_shed` in front fails
+            // the request with a fast `503` instead, so the load balancer / reverse proxy can
             // send the client to another replica.
             .load_shed()
             .layer(limit_requests_in_progress(limits.max_in_progress))
-            // Innermost, so that the time of a request starts once it holds a slot.
+            // Innermost, so a request's time starts once it holds a slot.
             .timeout(limits.timeout),
     )
 }
 
-/// What the policy answers in place of the handler.
+/// Inidicates a rejected request
+///
+/// Provides what the policy answers with when the handler isn't used.
 #[derive(Clone, Copy, Debug)]
 enum Rejection {
     HandlerPanicked,
-    /// The request was not started, so the client or the load balancer can send it again.
+    /// The request never started, so the client or the load balancer can send it again.
     Overloaded,
     TimedOut,
 }
 
-/// The same JSON form as the errors of the application: `{"error": "<message>"}`.
+/// The body of an error, same JSON form as the application.
+///
+/// Describes the shape of the body of an error, it uses the same JSON form as the
+/// errors of the application: `{"error": "<message>"}`.
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     error: &'static str,
@@ -89,21 +94,25 @@ impl IntoResponse for Rejection {
     }
 }
 
-/// `TraceLayer` produces the output that `tracing_subscriber` will later consume and handle (e.g.
-/// Open Telemetry / STDOUT). One is **not** an alternative for the other.
+/// Logs each request.
 ///
-/// The default trace level is DEBUG. INFO shows one line per request without the rest of the
-/// debug output.
+/// `TraceLayer` only emits the events. `tracing_subscriber` consumes them and sends them
+/// somewhere (e.g. OpenTelemetry or stdout). Neither replaces the other.
+///
+/// `TraceLayer` logs at DEBUG by default. This sets INFO, which shows one line per request
+/// without the rest of the debug output.
 fn log_each_request() -> TraceLayer<SharedClassifier<ServerErrorsAsFailures>> {
     TraceLayer::new_for_http()
         .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
         .on_response(DefaultOnResponse::new().level(Level::INFO))
 }
 
-/// The panic hook has already printed the message and the location, so this only logs that the
-/// panic was caught.
+/// Answers `500` when a handler panics.
 ///
-/// This has no effect in a build with `panic = "abort"`.
+/// The panic hook has already printed the message and the location, so this only logs that it
+/// caught the panic.
+///
+/// A build with `panic = "abort"` exits before this can run.
 fn answer_500_when_a_handler_panics()
 -> CatchPanicLayer<impl Fn(Box<dyn Any + Send>) -> Response + Clone> {
     CatchPanicLayer::custom(|_: Box<dyn Any + Send>| {
@@ -112,7 +121,10 @@ fn answer_500_when_a_handler_panics()
     })
 }
 
-/// The errors below this layer come from `load_shed` and `timeout`, and from nothing else.
+/// Turns an error from the layers below into a rejection.
+///
+/// Only `load_shed` and `timeout` raise errors there, so an error that is not
+/// `Overloaded` is a timeout.
 async fn answer_503_when_rejected(error: BoxError) -> Rejection {
     if error.is::<Overloaded>() {
         Rejection::Overloaded
@@ -121,34 +133,37 @@ async fn answer_503_when_rejected(error: BoxError) -> Rejection {
     }
 }
 
-/// The count is shared by every route and every connection. It is not a total over time, nor a
-/// rate per second.
+/// Limits the requests in progress across every route and every connection.
 ///
-/// For example, with a limit of 100: if 5 routes each have 20 requests in progress, the next
-/// request is over the limit.
+/// The limit is on requests in progress now, not a total over time or a rate per second. For
+/// example, with a limit of 100: if 5 routes each have 20 requests in progress, the next request
+/// is over the limit.
 ///
-/// It must be the "global" layer. A router applies a layer to each route apart, and
+/// It must be the "global" layer. A router applies a layer to each route separately, so
 /// `ConcurrencyLimitLayer` would give each route its own count.
 fn limit_requests_in_progress(max_in_progress: NonZeroUsize) -> GlobalConcurrencyLimitLayer {
     GlobalConcurrencyLimitLayer::new(max_in_progress.get().min(Semaphore::MAX_PERMITS))
 }
 
-/// Instructs the client to close a connection
+/// Tells HTTP/1 clients to close the connection once readiness is withdrawn.
 ///
-/// At shutdown the server closes its idle connections and signals failure on the
-/// readiness check. If the load balancer / reverse proxy sends a request on one at
-/// that moment, the request is reset, and a balancer would not retry a request that
-/// is not safe to repeat, such as a `POST`.
+/// At shutdown the server fails the readiness check and closes its idle connections. If the
+/// load balancer / reverse proxy sends a request on one at that moment, the request is reset,
+/// and a balancer doesn't (shouldn't) retry a request that is unsafe to repeat, such as a `POST`.
 ///
 /// With this header the load balancer / reverse proxy closes the connection itself,
-/// after a response, when no request would be in flight. Connections that have no
-/// requests in the shutdown delay period won't see the header and the delay must be
-/// longer than the time the load balancer / reverse proxy needs to stop using this
-/// server, i.e. `Limits::shutdown_delay` > (probe interval * failure threshold +
-/// deregistration time)
+/// after a response, when no request is in flight.
 ///
-/// HTTP/2 does not need it and should use a `GOAWAY` frame indicating the last
-/// request it took.
+/// A connection that doesn't have requests during the shutdown delay doesn't see
+/// the header. Hence the delay must outlast the time the balancer needs to stop
+/// using this server:
+///
+/// ```
+/// Limits::shutdown_delay > probe interval * failure threshold deregistration time.
+/// ```
+///
+/// HTTP/2 forbids the header. It ends a connection with a `GOAWAY` frame, which
+/// describes the last request the server took.
 async fn close_connection_once_not_ready(
     State(readiness): State<Readiness>,
     request: Request,
@@ -156,8 +171,8 @@ async fn close_connection_once_not_ready(
 ) -> Response {
     let is_http1 = request.version() < Version::HTTP_2;
     let mut response = next.run(request).await;
-    // Read after the handler: a request that was in progress when readiness was withdrawn closes
-    // its connection too.
+    // Read after the handler, so a request in progress when readiness is withdrawn closes its
+    // connection too.
     if is_http1 && !readiness.is_ready() {
         response
             .headers_mut()
@@ -217,7 +232,8 @@ mod tests {
         Router::new().route("/", get(async || "hello"))
     }
 
-    /// A router where `/held` answers only after `release` is notified.
+    /// A router whose `/held` notifies `started`, then answers only after a notification on
+    /// `release`.
     fn held(started: &Arc<Notify>, release: &Arc<Notify>) -> Router {
         type Signals = (Arc<Notify>, Arc<Notify>);
         Router::new()

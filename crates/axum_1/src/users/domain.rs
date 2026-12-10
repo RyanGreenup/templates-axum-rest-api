@@ -1,4 +1,6 @@
-//! Data types of the user registry. The lowest layer: it imports no other layer of `users`.
+//! Data types of the user registry.
+//!
+//! This is the lowest layer, it doesn't import anything and defines the types.
 
 use std::fmt;
 
@@ -34,8 +36,10 @@ impl fmt::Display for UserId {
 
 /// A user name that passed validation.
 ///
-/// The only way to build one is [`TryFrom<String>`], and serde deserializes
-/// through it. Code that holds a `UserName` does not check it again.
+/// This uses a newType pattern, the only way to build one is [`TryFrom<String>`], and `serde` deserializes
+/// through it.
+///
+/// Code that has a `UserName` does not check it again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(try_from = "String", into = "String")]
 // The schema cannot read `MAX_CHARS`. A test keeps the two numbers equal.

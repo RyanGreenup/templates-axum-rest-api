@@ -1,4 +1,4 @@
-//! Accepts the connections of one socket, serves a router on them, and drains them at the end.
+//! Accepts connections on one socket, serves a router on them, and drains them at shutdown.
 
 mod accept;
 mod drain;
@@ -23,31 +23,30 @@ pub(super) use self::places::Places;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ConnectionTimeouts {
-    /// The time a client has to send the headers of each request, which is also the longest time
-    /// that a keep-alive connection stays idle. This goes to Hyper's `header_read_timeout`.
+    /// How long a client has to send the headers of each request. It also caps how long a
+    /// keep-alive connection may stay idle. Passed to Hyper's `header_read_timeout`.
     pub(super) header_read: Duration,
-    /// The time open connections have to finish after the listener stops accepting.
+    /// How long open connections have to finish once the listener stops accepting.
     pub(super) drain: Duration,
 }
 
-/// Serves `router` until `stop_accepting` resolves. Thereafter it stops accepting, lets the
-/// requests in progress finish, and returns when all connections are closed or `timeouts.drain`
-/// is over, whichever comes first.
+/// Serves `router` with fixed connection count until `stop_accepting` resolves.
 ///
-/// A maximum of `places.limit()` connections may be open at once. The caller can
-/// keep a clone of `places` to read the count.
+/// Serves `router` until `stop_accepting` resolves, then stops accepting and lets
+/// requests in progress finish. Returns when every connection has closed or
+/// `timeouts.drain` runs out, whichever comes first.
 ///
-/// When `timeouts.drain` ends the wait, the tasks for those connections remain
-/// open, they are not stopped and will run until their connections end or the
-/// runtime is dropped, both of which occur when the process exits next. A caller
-/// that exists after this must expect the tasks to hold their sockets and clones of
-/// the router for as long as their clients stay.
+/// At most `places.limit()` connections are open at once. Keep a clone of `places`
+/// to read the count.
 ///
-/// A handler can read the address of the peer with the `ConnectInfo<SocketAddr>`
-/// extractor. Behind a load balancer the peer will be the balancer, so every
-/// request shows the same few addresses. The address of the client is in the header
-/// added by the balancer, such as `X-Forwarded-For`, and a handler that logs or
-/// limits per client should read that.
+/// When `timeouts.drain` ends the wait, nothing stops the tasks of the remaining connections.
+/// They run until their connections end or the runtime drops. Normally the process exits next,
+/// which does both. A caller that keeps running must expect those tasks to hold their sockets
+/// and clones of the router for as long as their clients stay.
+///
+/// A handler reads the peer address with the `ConnectInfo<SocketAddr>` extractor.
+/// Behind a reverse proxy / load balancer every request will have the same address
+/// so handlers (and logs) should respect `X-Forwarded-For`.
 pub(super) async fn serve_connections(
     listener: TcpListener,
     router: Router,
@@ -116,20 +115,19 @@ mod tests {
 
     use super::*;
 
-    /// Upper bound of a test duration. Anything longer is assumed to fail.
+    /// The longest a test waits for one step. A step that takes longer fails the test.
     ///
-    /// May need to review this for e.g. GitHub Actions.
+    /// Raise this if tests time out on slow CI, such as GitHub Actions.
     const TOO_LONG: Duration = Duration::from_secs(10);
 
-    /// A limit that a test must not reach. It is far above `TOO_LONG`, so a
-    /// test that waits for it fails on `TOO_LONG` first, also on a slow
-    /// machine.
+    /// A limit that no test may reach. It is far above `TOO_LONG`, so a test that waits for it
+    /// fails on `TOO_LONG` first, even on a slow machine.
     const NEVER: Duration = Duration::from_mins(10);
 
     /// Long enough for the server to answer if it is going to.
     const A_MOMENT: Duration = Duration::from_millis(100);
 
-    /// A listener that runs in a task until `stop` is sent or dropped.
+    /// A listener that runs in a task until the test sends or drops `stop`.
     struct Running {
         addr: SocketAddr,
         places: Places,
@@ -170,10 +168,10 @@ mod tests {
         }
     }
 
-    /// More places than any test opens connections.
+    /// More places than any test fills.
     const ROOMY: usize = 16;
 
-    /// Times that no test reaches unless it overrides one.
+    /// Timeouts that no test reaches unless it overrides one.
     const PATIENT: ConnectionTimeouts = ConnectionTimeouts {
         header_read: NEVER,
         drain: NEVER,
@@ -183,9 +181,8 @@ mod tests {
         Router::new().route("/", get(async || "hello"))
     }
 
-    /// A router whose handler notifies `started` when it runs, and answers
-    /// only after a notification on `release`. Returns the router, `started`
-    /// and `release`.
+    /// Returns a router with its `started` and `release` signals. The handler notifies `started`
+    /// when it runs, then answers only after a notification on `release`.
     fn gated() -> (Router, Arc<Notify>, Arc<Notify>) {
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -221,8 +218,8 @@ mod tests {
         read_all(&mut stream).await
     }
 
-    /// Waits until the listener counts `expected` open connections. The count
-    /// changes in the task of a connection, a moment after the client acts.
+    /// Waits until the listener counts `expected` open connections. The connection's task
+    /// updates the count a moment after the client acts.
     async fn open_becomes(places: &Places, expected: usize) {
         timeout(TOO_LONG, async {
             while places.open() != expected {

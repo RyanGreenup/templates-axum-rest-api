@@ -1,7 +1,10 @@
-//! The OpenAPI document of the API, and the route that serves it.
+//! The OpenAPI document of the API
 //!
-//! The features describe their own paths and schemas. This module adds the
-//! facts about the API as a whole and serves the result as JSON.
+//! This contains the OpenAPI specification and the route that serves it. This
+//! module adds the facts about the API as a whole and serves the result as
+//! JSON.
+//!
+//! The features describe their own paths and schemas.
 
 use std::sync::Arc;
 

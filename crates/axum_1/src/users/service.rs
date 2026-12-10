@@ -1,14 +1,18 @@
-//! Operations on the domain types. This layer may import `domain`, not the reverse.
+//! Operations on the domain types.
+//!
+//! This layer can import `domain`, not the reverse.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use super::domain::{User, UserId, UserName};
 
-/// The registry of users. It lives in memory and is lost when the process stops.
+/// The registry of users.
 ///
-/// A clone is a second handle to the same registry, so each request handler
-/// can own one.
+/// It lives in memory and is lost when the process stops. In hindsight I wish I had
+/// just gone with Diesel and an in memory Sqlite.
+///
+/// A clone is a second handle to the same registry, so each request handler can own one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Users {
     // A std lock is correct here: no method holds the guard across an `.await`.

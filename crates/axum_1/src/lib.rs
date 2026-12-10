@@ -1,20 +1,31 @@
-//! The `axum-1` application: an HTTP API that keeps a registry of users.
+//! The exemplar Axum application
+//!
+//! This is an HTTP API that keeps a registry of users.
 //!
 //! API:
 //!
-//! - `GET /users`: return a JSON list of users, oldest first.
-//! - `POST /users`: create a user.
-//! - `GET /users/{id}`: return one user.
-//! - `GET /openapi.json`: return the OpenAPI document that describes the routes above.
+//! - `GET /users`
+//!   - return a JSON object that lists the users, oldest first.
+//! - `POST /users`
+//!   - create a user.
+//! - `GET /users/{id}`
+//!   - return one user.
+//! - `GET /openapi.json`
+//!   - return the OpenAPI document that describes the routes above.
 //!
-//! [`app`] returns that API as a plain axum `Router`, as in the axum examples. How it is served
-//! is not decided here: the `cli` crate hands the router to `http_server::serve`, which adds the
-//! limits, the probes and the graceful shutdown.
+//! [`app`] returns that API as a plain axum `Router`, as in the axum examples. This
+//! crate doesn't determine how it's served: the `cli` crate hands the router to
+//! `http_server::serve`, which adds the limits, probes and graceful shutdown.
 //!
-//! Each feature is a module that exposes only its routes, and holds its own `domain`, `service`
-//! and `adapter` layers. `http` holds what the features share. A feature returns its routes as
-//! an `OpenApiRouter`, which carries the OpenAPI description of each route next to the route.
-//! `openapi` serves the descriptions of all features as one document.
+//! Each feature is a module that exposes only its routes, and has its own `domain`, `service`
+//! and `adapter` layers. `http` contains common shared features. A feature returns its routes as
+//! an `OpenApiRouter`, which contains the OpenAPI description of each route next to the route.
+//! `openapi` serves the descriptions of all features as one document.  [^252f10c]
+//!
+//! [^252f10c]:
+//!     I'd like to investigate deriving the OpenAPI spec directly from the Structs,
+//!     like Aide. Unlike Aide I'd like a simpler and more robust implementation that
+//!     derives the types from the correct side of the router.
 //!
 //! # Examples
 //!
@@ -31,7 +42,7 @@ mod users;
 use axum::Router;
 use utoipa_axum::router::OpenApiRouter;
 
-/// The whole API, with an empty user registry.
+/// The entire API, with an empty user registry.
 pub fn app() -> Router {
     let (routes, document) = OpenApiRouter::with_openapi(openapi::base())
         .merge(users::routes())
@@ -39,6 +50,8 @@ pub fn app() -> Router {
     routes
         .merge(openapi::route(document))
         .fallback(http::route_not_found)
+        // Without this, axum answers a wrong method with an empty body.
+        .method_not_allowed_fallback(http::method_not_allowed)
 }
 
 #[cfg(test)]

@@ -103,15 +103,16 @@ mod tests {
     /// Port `0` asks the operating system for a free port.
     const ANY_LOCAL_PORT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
-    /// Longer than any step of a passing test takes.
+    /// Indicates the upper bound for a test to pass.
     const TOO_LONG: Duration = Duration::from_secs(10);
 
-    /// A limit that a test must not reach. It is far above `TOO_LONG`, so a
-    /// test that waits for it fails on `TOO_LONG` first, also on a slow
-    /// machine.
+    /// A limit that a test should not reach.
+    ///
+    /// It is far above `TOO_LONG`, so a test that waits for it fails on `TOO_LONG`
+    /// first, also on a slow machine.
     const NEVER: Duration = Duration::from_mins(10);
 
-    /// Long enough for the server to answer if it is going to.
+    /// Long enough for the server to answer if it is ever going to.
     const A_MOMENT: Duration = Duration::from_millis(100);
 
     /// `GET /` answers at once. `POST /echo` answers once its whole body arrived, so a request
