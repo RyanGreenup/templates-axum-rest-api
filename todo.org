@@ -1,0 +1,20 @@
+
+** TODO Rename from axum-skeleton
+The OpenAPI title is hardcoded as ="axum-skeleton"=
+(=src/openapi.rs:22=, and the test at =src/lib.rs:95=).
+* TODO Auth
+  Auth should be implemented for all API, if even internal
+* TODO TLS
+  Review how networking is wired up to determine whether TLS at the Load Balancer was a valid assumption
+* TODO Logging and tracing + Request IDs
+** Overview
+- [ ] Prometheus
+- [ ] Integrate with profiling harness + Grafana
+** 500 Errors
+The doc on `ApiError` indicates a future variant "must log the cause", but nothing logs yet.
+* Diesel
+** TODO Users
+Migrate the Users crate to Diesel + Postgres / Sqlite
+** TODO Adapt for a Local Cache Writer
+This is blocked by the documentation
+
