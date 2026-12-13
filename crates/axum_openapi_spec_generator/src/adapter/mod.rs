@@ -1,3 +1,3 @@
-//! The traits of `domain`, implemented for the types of other crates.
+//! Implement domain traits for types from other crates.
 
 mod axum;

@@ -1,5 +1,4 @@
-//! Drives the todo API in `app.rs` and checks that what the router does is
-//! what the spec says.
+//! Check that the todo API in `app.rs` behaves as its spec describes.
 
 mod app;
 
@@ -9,7 +8,7 @@ use axum::http::{Request, header};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-/// What came back: the status, the media type and the body.
+/// Describe a response by its status, media type, and body.
 struct Reply {
     status: u16,
     media_type: Option<String>,
@@ -48,7 +47,7 @@ async fn send(router: &Router, method: &str, uri: &str, body: Option<(&str, &str
     }
 }
 
-/// Fails unless the spec has this status, with this media type, for the operation.
+/// Check that the spec documents the reply's status and media type for the operation.
 fn assert_documented(spec: &Value, method: &str, path: &str, reply: &Reply) {
     let operation = &spec["paths"][path][method.to_lowercase()];
     let response = &operation["responses"][reply.status.to_string()];
@@ -71,7 +70,7 @@ fn assert_documented(spec: &Value, method: &str, path: &str, reply: &Reply) {
     }
 }
 
-/// The properties that a schema of the spec requires, sorted.
+/// Return a schema's required properties in sorted order.
 fn required(spec: &Value, schema: &str) -> Vec<String> {
     let mut names: Vec<String> = spec["components"]["schemas"][schema]["required"]
         .as_array()
@@ -87,8 +86,8 @@ fn keys(value: &Value) -> Vec<String> {
     value.as_object().unwrap().keys().cloned().collect()
 }
 
-/// The variable that makes [`the_spec_is_the_committed_one`] write the spec
-/// and not compare it.
+/// The environment variable that makes [`the_spec_is_the_committed_one`]
+/// write the spec instead of comparing it.
 const UPDATE: &str = "UPDATE_TODO_SPEC";
 
 #[test]
@@ -110,14 +109,14 @@ fn the_spec_is_the_committed_one() {
 
 const JSON: &str = "application/json";
 
-/// A well-formed id that no todo has.
+/// A well-formed path to a nonexistent todo.
 const MISSING: &str = "/todos/00000000-0000-0000-0000-000000000000";
 
 #[tokio::test]
 async fn every_reply_is_in_the_spec() {
     let (router, spec) = app::app(&[]);
 
-    // Each request, with the route it belongs to and the status it must give.
+    // Each case specifies a request, its route, and its expected status.
     let cases = [
         ("GET", "/todos", "/todos", None, 200),
         ("GET", "/todos?limit=1&offset=0", "/todos", None, 200),
@@ -157,7 +156,7 @@ async fn a_todo_lives_as_the_spec_says() {
     .await;
     assert_documented(&spec, "POST", "/todos", &created);
     let todo = created.json();
-    // The request had no `note`, and the response still has the field.
+    // The response has `note` as `null` although the request omitted it.
     assert_eq!(todo["note"], Value::Null);
     assert_eq!(keys(&todo), required(&spec, "Todo"));
 

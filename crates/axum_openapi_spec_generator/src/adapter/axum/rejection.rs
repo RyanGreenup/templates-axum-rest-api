@@ -1,10 +1,9 @@
-//! [`ApiOutput`] for axum's rejection types.
+//! Implement [`ApiOutput`] for axum's rejection types.
 //!
-//! A rejection is what an extractor responds with when it fails: a plain text
-//! body, with a status that this file takes from `extract/rejection.rs` of
-//! axum 0.8 and of `axum-core`. An extractor names its rejection in
-//! [`ApiInput::Rejection`](crate::ApiInput::Rejection), so each status is
-//! written once, here.
+//! Extractor rejections return plain text responses. Their statuses come from
+//! `extract/rejection.rs` in axum 0.8 and `axum-core`.
+//! Each extractor names its rejection in
+//! [`ApiInput::Rejection`](crate::ApiInput::Rejection).
 
 use axum::extract::rejection::{
     BytesRejection, ExtensionRejection, FormRejection, JsonRejection, PathRejection,
@@ -14,7 +13,7 @@ use axum::extract::rejection::{
 use crate::domain::operation::{ApiOutput, Operation};
 use crate::domain::schema::Schemas;
 
-/// `FailedToBufferBody`: a 413 for `LengthLimitError`, and a 400 for
+/// `FailedToBufferBody` is a 413 for `LengthLimitError` and a 400 for
 /// `UnknownBodyError`.
 impl ApiOutput for BytesRejection {
     fn document_output(_: &mut Schemas, operation: &mut Operation) {
@@ -23,7 +22,7 @@ impl ApiOutput for BytesRejection {
     }
 }
 
-/// `InvalidUtf8` is a 400. The rest is [`BytesRejection`].
+/// `InvalidUtf8` is a 400. [`BytesRejection`] covers the rest.
 impl ApiOutput for StringRejection {
     fn document_output(schemas: &mut Schemas, operation: &mut Operation) {
         operation.text_response(400, "The request body is not valid UTF-8");
@@ -32,7 +31,7 @@ impl ApiOutput for StringRejection {
 }
 
 /// `JsonSyntaxError` is a 400, `MissingJsonContentType` a 415 and
-/// `JsonDataError` a 422. The rest is [`BytesRejection`].
+/// `JsonDataError` a 422. [`BytesRejection`] covers the rest.
 impl ApiOutput for JsonRejection {
     fn document_output(schemas: &mut Schemas, operation: &mut Operation) {
         operation.text_response(400, "The request body is not valid JSON");
@@ -49,17 +48,19 @@ impl ApiOutput for QueryRejection {
     }
 }
 
-/// `FailedToDeserializePathParams` is a 400 for a value that does not parse,
-/// and a 500 for a type that cannot hold the parameters of the route.
-/// `MissingPathParams` is a 500. Only the 400 is documented: the `Path`
-/// impl in `extract.rs` panics on each route that would give a 500.
+/// Document invalid path parameter values as a 400 response.
+///
+/// `FailedToDeserializePathParams` returns a 500 for a type that cannot hold
+/// the route parameters. `MissingPathParams` also returns a 500.
+/// Only the 400 is documented. The `Path` impl in `extract.rs` panics when it
+/// detects incompatible route parameters.
 impl ApiOutput for PathRejection {
     fn document_output(_: &mut Schemas, operation: &mut Operation) {
         operation.text_response(400, "A path parameter does not match its type");
     }
 }
 
-/// `MissingExtension` is a 500: no layer has set the extension.
+/// `MissingExtension` is a 500: no layer set the extension.
 impl ApiOutput for ExtensionRejection {
     fn document_output(_: &mut Schemas, operation: &mut Operation) {
         operation.text_response(500, "The server did not set a request extension");
@@ -68,7 +69,7 @@ impl ApiOutput for ExtensionRejection {
 
 /// `FailedToDeserializeForm` (a form in the query string) is a 400,
 /// `InvalidFormContentType` a 415 and `FailedToDeserializeFormBody` a 422.
-/// The rest is [`BytesRejection`].
+/// [`BytesRejection`] covers the rest.
 impl ApiOutput for FormRejection {
     fn document_output(schemas: &mut Schemas, operation: &mut Operation) {
         operation.text_response(400, "The form does not match the schema");

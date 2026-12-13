@@ -11,13 +11,11 @@ use serde_json::{Map, Value, json};
 use crate::domain::route_path::RoutePath;
 use crate::domain::schema::{Renames, Schemas, remove_null, rename_refs};
 
-/// Documents an extractor: what the handler reads from the request, and the
-/// responses that the extractor sends when it fails.
+/// Document an extractor's request inputs and failure responses.
 ///
-/// Implement it for your own extractors. `Rejection` has no default, so an
-/// extractor cannot forget its error responses. The default of
-/// `document_input` documents nothing, which is correct for an extractor that
-/// reads no client input.
+/// Implement this trait for custom extractors. `Rejection` has no default.
+/// The default `document_input` documents nothing and suits extractors that
+/// read no client input.
 ///
 /// # Examples
 ///
@@ -47,19 +45,19 @@ use crate::domain::schema::{Renames, Schemas, remove_null, rename_refs};
 ///     type Rejection = Problem<401>;
 ///
 ///     fn document_input(_: &mut Schemas, operation: &mut Operation) {
-///         operation.parameter(ParameterIn::Header, "X-Api-Key", json!({ "type": "string" }), true);
+///         let schema = json!({ "type": "string" });
+///         operation.parameter(ParameterIn::Header, "X-Api-Key", schema, true);
 ///     }
 /// }
 /// ```
 pub trait ApiInput {
-    /// What the extractor responds with when it fails: the `Rejection` of its
-    /// `FromRequest` or `FromRequestParts` impl. Use [`Infallible`] for an
-    /// extractor that cannot fail. Every handler with this extractor
-    /// documents the responses of this type.
+    /// The failure response of the extractor.
     ///
-    /// It must be the same type as that `Rejection`, or a handler with the
-    /// extractor is not a documented handler. This extractor answers 401,
-    /// and says that it cannot fail:
+    /// This must match the `Rejection` of its `FromRequest` or
+    /// `FromRequestParts` implementation. Use [`Infallible`] if it cannot fail.
+    /// Every handler with this extractor documents this type's responses.
+    ///
+    /// This extractor returns 401 but declares that it cannot fail:
     ///
     /// ```compile_fail
     /// use std::convert::Infallible;
@@ -88,19 +86,19 @@ pub trait ApiInput {
     /// ```
     type Rejection: ApiOutput;
 
-    /// Adds the parameters and the body of this extractor to `operation`.
+    /// Add this extractor's parameters and body to `operation`.
     fn document_input(schemas: &mut Schemas, operation: &mut Operation) {
         let _ = (schemas, operation);
     }
 }
 
-/// Documents a response type: every response that it can turn into.
+/// Document every response that a type can produce.
 ///
-/// There is no default. A type whose status code or body is known only at run
-/// time, such as `StatusCode` or `impl IntoResponse`, cannot be documented and
-/// so cannot be returned from a documented handler.
+/// Types whose status code or body is known only at run time, such as
+/// `StatusCode` or `impl IntoResponse`, cannot be returned from a documented
+/// handler.
 pub trait ApiOutput {
-    /// Adds every response that this type can produce to `operation`.
+    /// Add every response that this type can produce to `operation`.
     fn document_output(schemas: &mut Schemas, operation: &mut Operation);
 }
 
@@ -111,8 +109,8 @@ impl ApiOutput for Infallible {
 
 /// The HTTP method of an operation.
 ///
-/// It is not `axum::http::Method`, which also holds methods that are known
-/// only at run time. The name differs so that a file can import both.
+/// Unlike `axum::http::Method`, this type only represents known methods.
+/// Its distinct name allows both types to be imported together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HttpMethod {
     /// `GET`
@@ -134,7 +132,7 @@ pub enum HttpMethod {
 }
 
 impl HttpMethod {
-    /// The method in lower case, as a path item of the document names it.
+    /// Return the lowercase method name used in a document's path item.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Get => "get",
@@ -236,9 +234,9 @@ impl Response {
         }
     }
 
-    /// Makes this response describe what it or `other` describes.
+    /// Merge another response into this one.
     ///
-    /// A header that only one of the two has is not required afterwards.
+    /// A header present in only one response is not required after the merge.
     fn merge(&mut self, other: Self) {
         for description in other.descriptions {
             if !self.descriptions.contains(&description) {
@@ -292,7 +290,7 @@ impl Response {
     }
 }
 
-/// Puts `schema` into the entry, as an `anyOf` with a schema that is there.
+/// Insert `schema`, combining it with an existing schema as `anyOf`.
 fn merge_schema(entry: Entry<'_, String, Value>, schema: Value) {
     match entry {
         Entry::Vacant(entry) => {
@@ -305,13 +303,11 @@ fn merge_schema(entry: Entry<'_, String, Value>, schema: Value) {
     }
 }
 
-/// One response that is being added to an [`Operation`]. It is what
-/// [`Operation::response`] returns, and it can take headers.
+/// Describe a response added to an [`Operation`].
 ///
-/// The response joins the operation when this value is dropped, at the end
-/// of the statement. The headers are then part of the response before it is
-/// merged with another response of the same status, so the document can say
-/// truly which headers every response of that status has.
+/// [`Operation::response`] returns this value. Add headers before dropping it.
+/// On drop, it merges with other responses of the same status. This preserves
+/// which headers are required across those responses.
 #[derive(Debug)]
 pub struct NewResponse<'a> {
     operation: &'a mut Operation,
@@ -320,13 +316,12 @@ pub struct NewResponse<'a> {
 }
 
 impl NewResponse<'_> {
-    /// Adds a header to this response. `required` says whether the response
-    /// always has the header.
+    /// Add a header to this response.
     ///
-    /// The name of a header has no case, so it is written in lower case:
-    /// `ETag` and `etag` are one header. When this response already has the
-    /// header, the two schemas become an `anyOf`, and the header is required
-    /// when either call says so: both calls describe the same response.
+    /// `required` indicates whether the response always has the header.
+    /// Header names are case-insensitive and stored in lower case: `ETag` and
+    /// `etag` are one header. If the header already exists, its schemas become
+    /// an `anyOf`. It is required if either call marks it required.
     ///
     /// # Examples
     ///
@@ -367,7 +362,7 @@ impl Drop for NewResponse<'_> {
     }
 }
 
-/// The operation that is being documented: one method on one route.
+/// Describe one HTTP method on one route.
 #[derive(Debug)]
 pub struct Operation {
     method: HttpMethod,
@@ -388,27 +383,26 @@ impl Operation {
         }
     }
 
-    /// An empty operation for the same method and route. A response type of
-    /// this crate that wraps another, such as `Status`, documents the inner
-    /// type into it, and then moves the responses into the real operation
-    /// with [`Operation::absorb_responses_as`]. Both are private to the
-    /// crate: a wrapper outside it is made of the public types.
+    /// Create an empty operation for the same method and route.
+    ///
+    /// Internal response wrappers document the inner type here, then move its
+    /// responses with [`Operation::absorb_responses_as`]. External wrappers use
+    /// the public types instead.
     pub(crate) fn scratch(&self) -> Self {
         Self::new(self.method, self.route.clone())
     }
 
-    /// The HTTP method. An extractor that reads a request differently for
-    /// each method, such as a form, documents itself by it.
+    /// Return the HTTP method for extractors whose behavior depends on it.
     pub fn method(&self) -> HttpMethod {
         self.method
     }
 
-    /// The route path in axum syntax, such as `/todos/{id}`.
+    /// Return the route path in axum syntax, such as `/todos/{id}`.
     pub fn path(&self) -> &str {
         self.route.as_str()
     }
 
-    /// The names of the `{name}` and `{*name}` segments of the route path, in order.
+    /// Return the names of the `{name}` and `{*name}` route segments, in order.
     pub fn path_parameters(&self) -> Vec<&str> {
         self.route.parameters()
     }
@@ -417,8 +411,11 @@ impl Operation {
         &self.route
     }
 
-    /// Adds one parameter. A path parameter is always required. The name of
-    /// a header parameter has no case, so it is written in lower case.
+    /// Add a parameter.
+    ///
+    /// A path parameter is always required. Header names are case-insensitive,
+    /// so this stores them in lower case. It also removes `null` from the
+    /// schema, as a top-level type and as an `anyOf` alternative.
     ///
     /// # Panics
     ///
@@ -448,12 +445,14 @@ impl Operation {
         });
     }
 
-    /// Adds one parameter for each property of an object schema, as
+    /// Add a parameter for each property of an object schema, as
     /// `Query<Struct>` and `Path<Struct>` read them.
     ///
     /// # Panics
     ///
-    /// Panics when the schema is not an object with named properties.
+    /// Panics if the schema has no `properties` object, as for a tuple struct or
+    /// a sequence, or if the operation already has a parameter with the same
+    /// name and location. A struct with no fields adds no parameter.
     pub fn parameters_from_object(
         &mut self,
         schemas: &Schemas,
@@ -480,12 +479,11 @@ impl Operation {
         }
     }
 
-    /// Sets the request body. The request must have it; see
-    /// [`Operation::body_is_optional`].
+    /// Set a required request body. See [`Operation::body_is_optional`].
     ///
     /// # Panics
     ///
-    /// Panics when the operation already has a body: a request has one.
+    /// Panics if the operation already has a body.
     pub fn body(&mut self, media_type: &str, schema: Value) {
         assert!(
             self.body.is_none(),
@@ -498,10 +496,9 @@ impl Operation {
         });
     }
 
-    /// Marks the request body as one that the request can leave out.
+    /// Mark the request body as optional.
     ///
-    /// An extractor that wraps a body extractor calls it after the inner
-    /// extractor has set the body.
+    /// A wrapping extractor calls this after the inner extractor sets the body.
     ///
     /// # Panics
     ///
@@ -513,15 +510,15 @@ impl Operation {
         body.required = false;
     }
 
-    /// Adds a response. `content` is the media type and the schema of the
-    /// body, or `None` for an empty body. Add the headers of the response to
-    /// the value that this returns: see [`NewResponse::header`].
+    /// Add a response.
     ///
-    /// Responses with the same status are merged: each different description
-    /// is kept, the media types are combined, and two different schemas for
-    /// one media type become an `anyOf`. A header stays required only when
-    /// every response of the status has it as required. Use response-side
+    /// `content` contains the body media type and schema, or `None` for an
+    /// empty body. Add headers with [`NewResponse::header`]. Use response-side
     /// schemas from [`Schemas::output`].
+    ///
+    /// Responses with the same status merge their distinct descriptions and
+    /// media types. Different schemas for one media type become an `anyOf`.
+    /// A header remains required only if every response requires it.
     pub fn response(
         &mut self,
         status: u16,
@@ -544,7 +541,7 @@ impl Operation {
         }
     }
 
-    /// Adds a JSON response with the response-side schema of `T`.
+    /// Add a JSON response with the response-side schema of `T`.
     pub fn json_response<T: JsonSchema>(
         &mut self,
         schemas: &mut Schemas,
@@ -555,21 +552,20 @@ impl Operation {
         self.response(status, description, Some(("application/json", schema)))
     }
 
-    /// Adds a plain text response, such as the rejections that axum's own
+    /// Add a plain text response, such as the rejections that axum's own
     /// extractors return.
     pub fn text_response(&mut self, status: u16, description: &str) -> NewResponse<'_> {
         let schema = json!({ "type": "string" });
         self.response(status, description, Some(("text/plain", schema)))
     }
 
-    /// Moves every response of `other` into this operation under one status,
-    /// with its content and its headers.
+    /// Move every response of `other` into this operation under one status.
+    ///
+    /// Content and headers are preserved, but descriptions are replaced.
     ///
     /// # Panics
     ///
-    /// Panics when `other` has a parameter or a request body. Only its
-    /// responses move, so the rest would be lost without a word; and a
-    /// response type has no reason to document a part of the request.
+    /// Panics if `other` has a parameter or request body, which would be lost.
     pub(crate) fn absorb_responses_as(&mut self, status: u16, description: &str, other: Self) {
         assert!(
             other.parameters.is_empty() && other.body.is_none(),
@@ -582,18 +578,15 @@ impl Operation {
         }
     }
 
-    /// The operation as an `OpenAPI` operation object, on top of `fields`.
+    /// Build an `OpenAPI` operation object on top of `fields`.
+    ///
+    /// Undocumented route parameters become string parameters, as required by
+    /// `OpenAPI`.
     ///
     /// # Panics
     ///
-    /// A `{name}` segment of the route that no extractor documents is any
-    /// string: the handler does not read it, and `OpenAPI` requires each one
-    /// to be a parameter.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the operation has no response, or when a path parameter is
-    /// not a `{name}` segment of the route. The document would be invalid.
+    /// Panics if the operation has no response or a path parameter does not
+    /// match a route segment.
     pub(crate) fn into_value(mut self, mut fields: Map<String, Value>, renames: &Renames) -> Value {
         let is_documented = |name: &str, parameters: &[Parameter]| {
             parameters

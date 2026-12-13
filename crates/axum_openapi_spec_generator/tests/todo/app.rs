@@ -1,5 +1,5 @@
-//! An in-memory todo API. Its routes and its `OpenAPI` document come from one
-//! place, the `ApiRouter` in [`app`].
+//! Define an in-memory todo API whose routes and `OpenAPI` document share the
+//! `ApiRouter` in [`app`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -20,7 +20,8 @@ use uuid::Uuid;
 
 type Db = Arc<RwLock<HashMap<Uuid, Todo>>>;
 
-/// A task. It is a response of every route and the request body of none.
+/// A task. The list route returns an array of them, the create and update
+/// routes return one, and no route takes one as its request body.
 #[derive(Debug, Serialize, Clone, JsonSchema)]
 struct Todo {
     id: Uuid,
@@ -57,9 +58,10 @@ enum TodoError {
     NotFound(Uuid),
 }
 
-/// The one place that gives each error its status. A handler declares the
-/// statuses that it can return, such as `Problem<404>`, and the build fails
-/// when this conversion can give it another one.
+/// Convert each error to a declared status.
+///
+/// If the conversion uses a status outside the handler's `Problem` type,
+/// the build fails.
 impl<const A: u16, const B: u16, const C: u16, const D: u16> From<TodoError>
     for Problem<A, B, C, D>
 {
@@ -121,16 +123,14 @@ async fn todos_delete(
     }
 }
 
-/// Builds the todo router with a fresh in-memory store, and its `OpenAPI`
-/// document.
+/// Build the todo router with a fresh in-memory store and its `OpenAPI` document.
 ///
-/// `servers` are the base URLs that the document gives for the API, in order
-/// of preference. With none, the document has no `servers` field, and a client
-/// resolves each path against the URL that it fetched the document from.
+/// `servers` lists API base URLs in preference order. If empty, the document
+/// omits `servers`, and clients resolve paths against the document URL.
 ///
-/// The router also serves the document at `/openapi.json`. The document does
-/// not describe that route, nor the 408 and 500 of the timeout layer: a layer
-/// is outside the handler types that the document comes from.
+/// The router serves the document at `/openapi.json`. The document excludes
+/// that route and the timeout layer's 408 and 500 responses because they are
+/// outside the handler types.
 pub(crate) fn app(servers: &[String]) -> (Router, Value) {
     let (router, spec) = ApiRouter::new()
         .route(
@@ -159,7 +159,6 @@ pub(crate) fn app(servers: &[String]) -> (Router, Value) {
             "/openapi.json",
             axum::routing::get(move || async move { Json(served) }),
         )
-        // Add middleware to all routes
         .layer(
             ServiceBuilder::new()
                 .layer(HandleErrorLayer::new(|error: BoxError| async move {
@@ -180,12 +179,12 @@ pub(crate) fn app(servers: &[String]) -> (Router, Value) {
     (router, spec)
 }
 
-/// The `OpenAPI` document of the todo API. See [`app`] for `servers`.
+/// Return the todo API's `OpenAPI` document. See [`app`] for `servers`.
 pub(crate) fn spec(servers: &[String]) -> Value {
     app(servers).1
 }
 
-/// The start of the document: everything that does not come from the routes.
+/// Build the document fields that do not come from the routes.
 fn base(servers: &[String]) -> Value {
     let mut base = json!({ "info": { "title": "Todo API", "version": "0.1.0" } });
     if !servers.is_empty() {

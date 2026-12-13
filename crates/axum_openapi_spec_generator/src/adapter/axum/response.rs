@@ -1,9 +1,8 @@
-//! [`ApiOutput`] for axum's response types.
+//! Implement [`ApiOutput`] for axum's response types.
 //!
-//! There is on purpose no impl for `StatusCode`, `(StatusCode, T)`,
-//! `Response` or `impl IntoResponse`. Their status and body are known only at
-//! run time, so the spec could only guess. Use [`Status`](crate::Status) and
-//! [`NoContent`] to put the status in the type.
+//! There is no impl for `StatusCode`, `(StatusCode, T)`, `Response` or
+//! `impl IntoResponse` because their status and body are known only at runtime.
+//! Use [`Status`](crate::Status) and [`NoContent`] to put the status in the type.
 
 use axum::extract::Json;
 use axum::response::{Html, NoContent, Redirect};
@@ -50,7 +49,7 @@ impl<T> ApiOutput for Html<T> {
     }
 }
 
-/// Either response: `Ok` documents the responses of `T` and `Err` those of `E`.
+/// Document both `Ok` and `Err` responses.
 impl<T: ApiOutput, E: ApiOutput> ApiOutput for Result<T, E> {
     fn document_output(schemas: &mut Schemas, operation: &mut Operation) {
         T::document_output(schemas, operation);
@@ -58,7 +57,7 @@ impl<T: ApiOutput, E: ApiOutput> ApiOutput for Result<T, E> {
     }
 }
 
-/// Not implemented yet. The handler compiles, and the spec generation stops here.
+/// Spec generation panics for `Redirect`, although the handler compiles.
 impl ApiOutput for Redirect {
     fn document_output(_: &mut Schemas, _: &mut Operation) {
         todo!("`Redirect`: the status (303, 307 or 308) is chosen at run time")

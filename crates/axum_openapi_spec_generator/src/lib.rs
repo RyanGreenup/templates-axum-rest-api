@@ -1,11 +1,10 @@
-//! Generates an `OpenAPI` 3.1 document from the handlers of an axum 0.8 router.
+//! Generate an `OpenAPI` 3.1 document from the handlers of an axum 0.8 router.
 //!
-//! The spec comes from the types of each handler: its extractors give the
-//! parameters and the request body, and its return type gives the responses.
-//! There are no annotations, so the spec cannot disagree with the code.
+//! Handler extractors describe parameters and request bodies. Return types
+//! describe responses.
 //!
-//! Replace `axum::Router` with [`ApiRouter`] and the functions of
-//! `axum::routing` with [`get`], [`post`] and the others. Then call
+//! Replace `axum::Router` with [`ApiRouter`] and the functions in
+//! `axum::routing` with [`get`], [`post`] and the others. Call
 //! [`ApiRouter::finish`] to get the plain axum router and the document.
 //!
 //! # Simplifying assumptions
@@ -14,11 +13,11 @@
 //!   implements [`ApiOutput`]. `impl IntoResponse`, `StatusCode` and
 //!   `(StatusCode, T)` hide the response from the type system; use [`Status`]
 //!   and `axum::response::NoContent`.
-//! - An error is a [`Problem`]: its statuses are in the type, and its body is
-//!   an RFC 9457 `application/problem+json` object. Convert the error enum of
-//!   the application into it with one generic `From` impl. Every `Problem`
-//!   also documents 500, for [`Problem::internal`]. [`ProblemJson`] reads a
-//!   JSON body and rejects with a `Problem` and not with plain text.
+//! - An error is a [`Problem`]. Its statuses are in the type, and its body is
+//!   an RFC 9457 `application/problem+json` object. Convert the application's
+//!   error enum into it with one generic `From` impl. Every `Problem` also
+//!   documents 500, for [`Problem::internal`]. [`ProblemJson`] reads a JSON
+//!   body and rejects with a `Problem` instead of plain text.
 //! - An extractor names its error responses in [`ApiInput::Rejection`], as
 //!   axum's `FromRequest::Rejection` does. Axum's own extractors document the
 //!   plain text responses of their rejections.
@@ -26,8 +25,7 @@
 //!   deserialize contract and response types the serialize contract. A type
 //!   that differs between the two appears twice, as `Name` and `NameOutput`.
 //! - The document is a [`serde_json::Value`]. There is no typed model of `OpenAPI`.
-//! - A mistake that would give a wrong document panics in
-//!   [`ApiRouter::finish`], when the server starts.
+//! - [`ApiRouter::finish`] panics on mistakes that would produce a wrong document.
 //!
 //! # What the spec cannot see
 //!
@@ -37,12 +35,12 @@
 //!
 //! # Modules
 //!
-//! `domain` is the model of the document and names no axum type: `operation`
-//! holds one operation and the two traits, `route_path` a parsed route path,
-//! and `schema` generates and merges schemas. `adapter::axum` implements the
-//! traits for axum's extractors, rejections and responses. `responses` holds
-//! the response types of this crate: `Status` and `Problem`. `router` wraps
-//! the axum router and writes the document.
+//! `domain` models the document without axum types. `operation` holds one
+//! operation and the two traits, `route_path` holds a parsed route path, and
+//! `schema` generates and merges schemas. `adapter::axum` implements the traits
+//! for axum's extractors, rejections and responses. `responses` holds this
+//! crate's response types, `Status` and `Problem`. `router` wraps the axum
+//! router and writes the document.
 
 mod adapter;
 mod domain;

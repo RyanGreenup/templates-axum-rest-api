@@ -5,8 +5,9 @@ fn layers_point_down() {
     workspace_checks::assert_layers_point_down(Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
 }
 
-/// Whether `name` is a part of a path in `code`, which has no whitespace:
-/// the whole of a name, with a `::` before it or after it.
+/// Check whether `name` is a whole path component in whitespace-free `code`.
+///
+/// A path component has `::` before or after it.
 fn in_a_path(code: &str, name: &str) -> bool {
     let is_name = |c: char| c.is_alphanumeric() || c == '_';
     code.match_indices(name).any(|(at, _)| {
@@ -16,9 +17,10 @@ fn in_a_path(code: &str, name: &str) -> bool {
     })
 }
 
-/// `line` without its trailing `//` comment. A `//` inside a `"..."` string
-/// is code. A raw string that holds a `"` is not read correctly, and the
-/// domain has none.
+/// Remove a trailing `//` comment from `line`.
+///
+/// Preserve `//` inside a `"..."` string. Raw strings containing `"` are not
+/// parsed correctly, but the domain has none.
 fn code_of(line: &str) -> &str {
     let (mut in_string, mut escaped) = (false, false);
     for (at, c) in line.char_indices() {
@@ -48,16 +50,10 @@ fn a_trailing_comment_is_not_code_but_a_string_is() {
     assert_eq!(code_of("let c = '/'; // axum"), "let c = '/'; ");
 }
 
-/// `domain` is the model of the document. Only `adapter` knows the web
-/// framework, so an axum upgrade cannot reach the model.
+/// Check that the domain does not depend on axum or modules that use it.
 ///
-/// The other modules of the crate name axum too, so the domain must not
-/// import them either: that would bring axum in by another door.
-///
-/// The check reads names, not text: `axum` cannot be a name anywhere in the
-/// code, and the other modules cannot be a name in a `use` statement or a
-/// part of a path (a name beside a `::`). Comments are skipped, but strings
-/// are not, so a string that names axum fails too.
+/// The check rejects `axum` names anywhere and other module names in `use`
+/// statements or paths. It skips comments but not strings.
 #[test]
 fn the_domain_names_no_axum() {
     const MODULES: [&str; 3] = ["adapter", "responses", "router"];

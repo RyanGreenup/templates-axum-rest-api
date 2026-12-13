@@ -1,5 +1,4 @@
-//! [`ApiInput`](crate::ApiInput) and [`ApiOutput`](crate::ApiOutput) for the
-//! types of axum.
+//! Implement [`ApiInput`](crate::ApiInput) and [`ApiOutput`](crate::ApiOutput) for axum types.
 
 mod extract;
 mod rejection;

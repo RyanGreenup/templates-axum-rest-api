@@ -36,11 +36,11 @@
             "type": "integer"
           },
           "title": {
-            "description": "A short summary of the problem type: the reason phrase of the status.",
+            "description": "The status reason phrase, or `Error` if none exists.",
             "type": "string"
           },
           "type": {
-            "description": "A URI that identifies the problem type. `about:blank` means that the\nproblem has no more meaning than its status code.",
+            "description": "A URI that identifies the problem type. `about:blank` says the\nproblem has no meaning beyond its status code.",
             "type": "string"
           }
         },
@@ -52,7 +52,7 @@
         "type": "object"
       },
       "Todo": {
-        "description": "A task. It is a response of every route and the request body of none.",
+        "description": "A task. The list route returns an array of them, the create and update\nroutes return one, and no route takes one as its request body.",
         "properties": {
           "completed": {
             "type": "boolean"

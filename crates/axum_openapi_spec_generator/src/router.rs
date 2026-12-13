@@ -1,5 +1,4 @@
-//! Wrappers around axum's `Router` and `MethodRouter` that record how to
-//! document each handler, and [`ApiRouter::finish`], which writes the spec.
+//! Wrap axum's `Router` and `MethodRouter` to document handlers.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,16 +13,15 @@ use crate::domain::operation::{ApiInput, ApiOutput, HttpMethod, Operation};
 use crate::domain::route_path::RoutePath;
 use crate::domain::schema::{Schemas, remove_unreferenced};
 
-/// A handler whose arguments are all [`ApiInput`] and whose return type is
-/// [`ApiOutput`]. It is implemented for every such `async fn`; do not
+/// Describe a handler's inputs and output.
+///
+/// The crate implements this trait for qualifying `async fn` handlers. Do not
 /// implement it yourself. `T` and `S` are those of axum's `Handler<T, S>`.
 ///
-/// The [`ApiInput::Rejection`] of each argument must be the `Rejection` of
-/// its `FromRequestParts` or `FromRequest` impl, so an extractor cannot
-/// document other errors than the ones that it responds with.
+/// Each argument's [`ApiInput::Rejection`] must match the `Rejection` of its
+/// `FromRequestParts` or `FromRequest` implementation.
 pub trait DocumentedHandler<T, S> {
-    /// Documents the arguments in order, each with its rejection, then the
-    /// return type.
+    /// Document each argument and its rejection in order, then the return type.
     fn document(schemas: &mut Schemas, operation: &mut Operation);
 }
 
@@ -70,7 +68,7 @@ documented_handler!([A1, A2, A3, A4, A5], A6);
 documented_handler!([A1, A2, A3, A4, A5, A6], A7);
 documented_handler!([A1, A2, A3, A4, A5, A6, A7], A8);
 
-/// One method of a route: how to document it, and the fields that the caller set.
+/// Describe a route method and its caller-supplied fields.
 struct Entry {
     method: HttpMethod,
     document: fn(&mut Schemas, &mut Operation),
@@ -86,10 +84,10 @@ impl fmt::Debug for Entry {
     }
 }
 
-/// An axum `MethodRouter` that also records how to document each handler.
+/// Wrap an axum `MethodRouter` and record how to document each handler.
 ///
-/// Build it with [`get`], [`post`] and the other functions of this crate,
-/// which replace those of `axum::routing`.
+/// Build it with [`get`], [`post`] and the other functions in this crate.
+/// These replace the functions in `axum::routing`.
 #[must_use]
 #[derive(Debug)]
 pub struct ApiMethodRouter<S = ()> {
@@ -145,9 +143,12 @@ methods!(
     trace => Trace
 );
 
-/// The name of a handler function without its type arguments, or `None` for
-/// a closure. `finish` panics on a `None`, so a change in the format of
-/// `type_name`, which std does not promise to keep, cannot go unnoticed.
+/// Extract a handler function's name without its type arguments.
+///
+/// Return `None` for a closure or when the last path segment is not an
+/// identifier. Without an explicit ID, `finish` then panics. A change to the
+/// unspecified `type_name` format that still ends in an identifier goes
+/// unnoticed and can give a wrong ID.
 fn function_name<H>() -> Option<&'static str> {
     let path = std::any::type_name::<H>().split('<').next()?;
     let name = path.rsplit("::").next()?;
@@ -157,13 +158,12 @@ fn function_name<H>() -> Option<&'static str> {
 }
 
 impl<S> ApiMethodRouter<S> {
-    /// Sets a field of the operation of the handler that was added last, such
-    /// as `deprecated` or `security`.
+    /// Set an operation field for the last handler, such as `deprecated` or `security`.
     ///
     /// # Panics
     ///
-    /// Panics for `parameters`, `requestBody` and `responses`. Those come
-    /// from the handler, so that they cannot disagree with it.
+    /// Panics for `parameters`, `requestBody` and `responses`. These fields
+    /// come from the handler so that they cannot disagree with it.
     pub fn set(mut self, field: &str, value: impl Into<Value>) -> Self {
         assert!(
             !["parameters", "requestBody", "responses"].contains(&field),
@@ -177,29 +177,30 @@ impl<S> ApiMethodRouter<S> {
         self
     }
 
-    /// Sets the one-line summary of the last handler.
+    /// Set the one-line summary of the last handler.
     pub fn summary(self, summary: &str) -> Self {
         self.set("summary", summary)
     }
 
-    /// Sets the long description of the last handler.
+    /// Set the long description of the last handler.
     pub fn description(self, description: &str) -> Self {
         self.set("description", description)
     }
 
-    /// Sets the tag that groups the last handler with others.
+    /// Set the tag that groups the last handler with others.
     pub fn tag(self, tag: &str) -> Self {
         self.set("tags", vec![tag])
     }
 
-    /// Sets the `operationId` of the last handler. The default is the name of
-    /// the handler function.
+    /// Set the `operationId` of the last handler.
+    ///
+    /// The default is the name of the handler function.
     pub fn id(self, id: &str) -> Self {
         self.set("operationId", id)
     }
 }
 
-/// An axum `Router` that also records its documented routes.
+/// Wrap an axum `Router` and record its documented routes.
 ///
 /// # Examples
 ///
@@ -235,12 +236,12 @@ impl<S: Clone + Send + Sync + 'static> Default for ApiRouter<S> {
 }
 
 impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
-    /// A router with no routes.
+    /// Create a router with no routes.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Adds a documented route. See `axum::Router::route`.
+    /// Add a documented route. See `axum::Router::route`.
     pub fn route(mut self, path: &str, method_router: ApiMethodRouter<S>) -> Self {
         self.router = self.router.route(path, method_router.router);
         self.routes
@@ -248,7 +249,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         self
     }
 
-    /// Nests a documented router under a path prefix. See `axum::Router::nest`.
+    /// Nest a documented router under a path prefix. See `axum::Router::nest`.
     pub fn nest(mut self, prefix: &str, other: Self) -> Self {
         self.router = self.router.nest(prefix, other.router);
         for (path, entries) in other.routes {
@@ -257,32 +258,33 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         self
     }
 
-    /// Adds the routes of another documented router. See `axum::Router::merge`.
+    /// Add the routes of another documented router. See `axum::Router::merge`.
     pub fn merge(mut self, other: Self) -> Self {
         self.router = self.router.merge(other.router);
         self.routes.extend(other.routes);
         self
     }
 
-    /// Changes the inner axum router. Use it for what the spec does not
-    /// describe: layers, fallbacks and undocumented routes.
+    /// Change the inner axum router.
+    ///
+    /// Use this for layers, fallbacks and undocumented routes that the spec does not describe.
     pub fn map_router(mut self, change: impl FnOnce(Router<S>) -> Router<S>) -> Self {
         self.router = change(self.router);
         self
     }
 
-    /// Writes the `OpenAPI` 3.1 document and returns it with the plain axum router.
+    /// Generate the `OpenAPI` 3.1 document and return it with the axum router.
     ///
-    /// `base` is the start of the document. It must hold `info` and can hold
-    /// `servers`, `tags`, `security` and other top-level fields. This
-    /// function sets `openapi` and `paths`, and adds `components.schemas`.
+    /// `base` must contain `info`. It can contain `servers`, `tags`, `security`
+    /// and other top-level fields. This function sets `openapi` and `paths`.
+    /// When an operation references a schema, it also sets `components.schemas`.
     ///
     /// # Panics
     ///
     /// Panics when the routes cannot give a correct document:
     ///
     /// - `base` has no `info`.
-    /// - An operation has no `operationId`: its handler is a closure. Set one
+    /// - An operation has no `operationId`, as with a closure handler. Set one
     ///   with [`ApiMethodRouter::id`].
     /// - Two operations have the same `operationId`.
     /// - Two routes have the same method and the same path in the document.

@@ -1,8 +1,7 @@
-//! [`Problem`], an error response whose statuses are in the type, and
-//! [`ProblemJson`], a JSON extractor that rejects with it.
+//! Define [`Problem`] responses and the [`ProblemJson`] extractor.
 //!
-//! The body is the Problem Details object of RFC 9457, sent as
-//! `application/problem+json`.
+//! Problem responses encode their statuses in the type and send an RFC 9457
+//! Problem Details object as `application/problem+json`.
 
 use std::error::Error;
 use std::fmt;
@@ -21,17 +20,17 @@ use crate::domain::schema::Schemas;
 
 const MEDIA_TYPE: &str = "application/problem+json";
 
-/// The status that every [`Problem`] documents, and that [`Problem::internal`] sends.
+/// The status that every [`Problem`] documents and [`Problem::internal`] sends.
 const INTERNAL: u16 = 500;
 
 /// An error response as defined by RFC 9457.
 #[derive(Debug, Serialize, JsonSchema)]
 struct ProblemDetails {
-    /// A URI that identifies the problem type. `about:blank` means that the
-    /// problem has no more meaning than its status code.
+    /// A URI that identifies the problem type. `about:blank` says the
+    /// problem has no meaning beyond its status code.
     #[serde(rename = "type")]
     kind: &'static str,
-    /// A short summary of the problem type: the reason phrase of the status.
+    /// The status reason phrase, or `Error` if none exists.
     title: &'static str,
     /// The status code of the response.
     status: u16,
@@ -40,21 +39,19 @@ struct ProblemDetails {
     detail: Option<String>,
 }
 
-/// An error response whose possible statuses are in the type.
+/// Define an error response with its possible statuses in the type.
 ///
-/// It is the error type of a handler: `Result<Json<T>, Problem<404, 409>>`.
-/// Each of the up to four statuses is documented with an
-/// `application/problem+json` body, and so is 500, which every `Problem` can
-/// send through [`Problem::internal`]. [`Problem::with`] accepts only a
-/// declared status, so the spec and the response cannot disagree.
+/// Use it as a handler error type, such as `Result<Json<T>, Problem<404, 409>>`.
+/// The spec documents up to four declared statuses and 500 with an
+/// `application/problem+json` body. [`Problem::internal`] always returns 500.
+/// [`Problem::with`] accepts only a declared status or 500.
 ///
-/// A status that is not a client or server error (`400..=599`) does not compile.
+/// Declared statuses must be in `400..=599`. Use 0 for an unused slot.
 ///
 /// # Examples
 ///
-/// Write the application error as a plain enum, and one conversion that is
-/// generic over the statuses. The `?` operator then converts, and each handler
-/// declares the statuses that it can return.
+/// Define an application error enum and a conversion generic over the statuses.
+/// Each handler then declares its statuses, and `?` converts the error.
 ///
 /// ```
 /// use axum::Json;
@@ -87,9 +84,8 @@ struct ProblemDetails {
 /// }
 /// ```
 ///
-/// A status that the type does not declare is a compile error, also when it
-/// comes through a `From` impl and `?`. Note that `cargo build` and
-/// `cargo test` report it, and `cargo check` does not.
+/// An undeclared status is a compile error, even through a `From` impl and `?`.
+/// `cargo build` and `cargo test` report it, but `cargo check` does not.
 ///
 /// ```compile_fail
 /// use axum_openapi_spec_generator::Problem;
@@ -108,7 +104,8 @@ const fn is_error_or_unused(code: u16) -> bool {
 }
 
 impl<const A: u16, const B: u16, const C: u16, const D: u16> Problem<A, B, C, D> {
-    /// Evaluated when the type is used, so a bad status is a compile error.
+    /// A declared status out of range is a compile error in code that builds or documents a
+    /// `Problem`: each of those evaluates this. A type that nothing builds or documents compiles.
     const DECLARED: () = assert!(
         is_error_or_unused(A)
             && is_error_or_unused(B)
@@ -117,10 +114,9 @@ impl<const A: u16, const B: u16, const C: u16, const D: u16> Problem<A, B, C, D>
         "a status of `Problem` is not in `400..=599`"
     );
 
-    /// A problem with the status `S` and a `detail` for the client.
+    /// Create a problem with status `S` and a client-facing `detail`.
     ///
-    /// `S` must be a status of the type, or 500. Any other `S` does not
-    /// compile.
+    /// `S` must be a declared status or 500. Otherwise, compilation fails.
     #[expect(
         clippy::missing_panics_doc,
         reason = "the const assertions make the `expect` unreachable"
@@ -140,11 +136,10 @@ impl<const A: u16, const B: u16, const C: u16, const D: u16> Problem<A, B, C, D>
         }
     }
 
-    /// A 500 for an error that the client cannot act on.
+    /// Create a 500 response for an error that the client cannot act on.
     ///
-    /// The body has no detail, so nothing internal leaks. The `source` goes
-    /// into the response extensions as a [`ProblemSource`], where a logging
-    /// middleware can read it.
+    /// The body omits the detail. Logging middleware can read `source` from
+    /// the response extensions as a [`ProblemSource`].
     ///
     /// # Examples
     ///
@@ -167,12 +162,12 @@ impl<const A: u16, const B: u16, const C: u16, const D: u16> Problem<A, B, C, D>
         }
     }
 
-    /// The status that the response will have.
+    /// Return the response status.
     pub fn status(&self) -> StatusCode {
         self.status
     }
 
-    /// The detail that the client will see, if any.
+    /// Return the client-facing detail, if present.
     pub fn detail(&self) -> Option<&str> {
         self.detail.as_deref()
     }
@@ -215,10 +210,10 @@ impl<const A: u16, const B: u16, const C: u16, const D: u16> ApiOutput for Probl
     }
 }
 
-/// The error behind a [`Problem::internal`] response.
+/// Describe the error behind a [`Problem::internal`] response.
 ///
-/// It is in the extensions of the response, and never in the body. Read it in
-/// a middleware to log the error.
+/// The response extensions hold the error, and the body never does.
+/// Logging middleware can read it there.
 ///
 /// # Examples
 ///
@@ -240,7 +235,7 @@ impl<const A: u16, const B: u16, const C: u16, const D: u16> ApiOutput for Probl
 pub struct ProblemSource(Arc<dyn Error + Send + Sync>);
 
 impl ProblemSource {
-    /// The error that the handler gave to [`Problem::internal`].
+    /// Return the error passed to [`Problem::internal`].
     pub fn error(&self) -> &(dyn Error + Send + Sync + 'static) {
         &*self.0
     }
@@ -252,15 +247,14 @@ impl fmt::Display for ProblemSource {
     }
 }
 
-/// What [`ProblemJson`] rejects with: the statuses of axum's `JsonRejection`.
+/// The statuses of axum's `JsonRejection`, for [`ProblemJson`].
 type JsonProblem = Problem<400, 413, 415, 422>;
 
-/// `axum::Json` as an extractor, with rejections that are a [`Problem`].
+/// Extract JSON with [`Problem`] rejections.
 ///
-/// It reads the same requests as `Json<T>`. A request that `Json<T>` rejects
-/// with a plain text body gets the same status here, with an
-/// `application/problem+json` body. An API whose handlers return [`Problem`]
-/// then has one error format.
+/// Accept the same requests as `Json<T>`. For rejection statuses 400, 413, 415,
+/// and 422, preserve the status and return an `application/problem+json` body.
+/// Other rejection statuses become 500 responses.
 ///
 /// # Examples
 ///

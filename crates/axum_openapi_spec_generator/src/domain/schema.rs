@@ -1,5 +1,5 @@
-//! JSON Schema generation for both serde directions, and the merge of the two
-//! sets of definitions into one `components/schemas` map.
+//! Generate request and response JSON Schemas and merge their definitions into
+//! one `components/schemas` map.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,12 +14,12 @@ const REF_PREFIX: &str = "#/components/schemas/";
 /// of the same type.
 const OUTPUT_SUFFIX: &str = "Output";
 
-/// Generates JSON Schemas (2020-12, the dialect of `OpenAPI` 3.1) with schemars.
+/// Generate JSON Schemas for `OpenAPI` 3.1's 2020-12 dialect with schemars.
 ///
-/// Serde can treat one type differently in each direction: an `Option` field is
-/// optional when it is read and always present when it is written. So there
-/// are two generators. Request types use [`Schemas::input`] and response types
-/// use [`Schemas::output`].
+/// Serde can represent a type differently in each direction. For example, an
+/// `Option` field without serialization attributes is optional on input but
+/// present on output. Use [`Schemas::input`] for requests and
+/// [`Schemas::output`] for responses.
 #[derive(Debug)]
 pub struct Schemas {
     input: SchemaGenerator,
@@ -38,17 +38,17 @@ impl Schemas {
         }
     }
 
-    /// The schema of a type that the server deserializes (a request).
+    /// Generate the schema of a type the server deserializes in a request.
     pub fn input<T: JsonSchema + ?Sized>(&mut self) -> Value {
         self.input.subschema_for::<T>().to_value()
     }
 
-    /// The schema of a type that the server serializes (a response).
+    /// Generate the schema of a type the server serializes in a response.
     pub fn output<T: JsonSchema + ?Sized>(&mut self) -> Value {
         self.output.subschema_for::<T>().to_value()
     }
 
-    /// Follows a top-level `$ref` into the request-side definitions.
+    /// Follow a top-level `$ref` into the request-side definitions.
     pub(crate) fn resolve_input(&self, schema: Value) -> Value {
         match ref_name(&schema).and_then(|name| self.input.definitions().get(name)) {
             Some(definition) => definition.clone(),
@@ -56,10 +56,15 @@ impl Schemas {
         }
     }
 
-    /// Merges the definitions of both directions into one map.
+    /// Merge request and response definitions into one map.
     ///
-    /// Returns the map and the response-side names that changed. Apply the
-    /// renames to every response schema with [`rename_refs`].
+    /// Apply the returned response-side renames to every response schema with
+    /// [`rename_refs`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if a differing response schema needs an `<Name>Output` name
+    /// that already exists in either set of definitions.
     pub(crate) fn into_components(mut self) -> (Map<String, Value>, Renames) {
         merge_definitions(
             self.input.take_definitions(true),
@@ -76,10 +81,11 @@ fn ref_name(schema: &Value) -> Option<&str> {
     schema.get("$ref")?.as_str()?.strip_prefix(REF_PREFIX)
 }
 
-/// A response-side schema that equals the request-side schema of the same name
-/// is stored once. One that differs is stored as `<Name>Output`. A rename
-/// changes each schema that refers to the renamed one, so the comparison
-/// repeats until no new name differs.
+/// Merge request and response definitions, renaming differing responses.
+///
+/// Identical definitions share one name. Differing responses use `<Name>Output`.
+/// Renames can change referring schemas, so comparisons repeat until no new
+/// names differ.
 fn merge_definitions(
     mut input: Map<String, Value>,
     output: Map<String, Value>,
@@ -114,7 +120,7 @@ fn merge_definitions(
     (input, renames)
 }
 
-/// Rewrites every `$ref` in `value` that points to a renamed schema.
+/// Rewrite every `$ref` in `value` that points to a renamed schema.
 pub(crate) fn rename_refs(value: &mut Value, renames: &Renames) {
     match value {
         Value::Object(map) => {
@@ -138,13 +144,11 @@ pub(crate) fn rename_refs(value: &mut Value, renames: &Renames) {
     }
 }
 
-/// Removes each schema that `document` does not reach, directly or through
-/// another schema.
+/// Remove schemas that `document` cannot reach, directly or through another schema.
 ///
 /// # Panics
 ///
-/// Panics when a `$ref` names a schema that does not exist. That is a bug in
-/// this crate, and a broken document must not leave it.
+/// Panics if a component `$ref` names a nonexistent schema.
 pub(crate) fn remove_unreferenced(schemas: &mut Map<String, Value>, document: &Value) {
     let mut pending = Vec::new();
     collect_refs(document, &mut pending);
@@ -177,10 +181,10 @@ fn collect_refs(value: &Value, found: &mut Vec<String>) {
     }
 }
 
-/// Removes `null` from the types that a schema allows.
+/// Remove `null` from a schema, as a top-level type and as an `anyOf` alternative.
 ///
-/// A path or query parameter is a string in a URL. It can be absent, but it
-/// cannot be `null`, so `Option<T>` there means "not required" only.
+/// Path and query parameters can be absent but cannot be `null`.
+/// For these parameters, `Option<T>` means "not required".
 pub(crate) fn remove_null(schema: &mut Value) {
     let Some(object) = schema.as_object_mut() else {
         return;

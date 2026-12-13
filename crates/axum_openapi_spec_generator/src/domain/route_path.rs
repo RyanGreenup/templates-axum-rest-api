@@ -1,11 +1,11 @@
-//! [`RoutePath`], a route path that is parsed once.
+//! Parse route paths for parameter lookup, nesting, and document paths.
 
 use std::fmt;
 
 /// One part of a route path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
-    /// Text that the request path must have as it is.
+    /// Text that the request path must match exactly.
     Literal(String),
     /// `{name}`: one segment of the request path.
     Parameter(String),
@@ -13,10 +13,7 @@ enum Part {
     Wildcard(String),
 }
 
-/// A route path in the syntax of the router, such as `/todos/{id}`.
-///
-/// It is the one place that knows this syntax: the names of the parameters,
-/// how a nested path joins its prefix, and how the path looks in the document.
+/// Describe a router path, such as `/todos/{id}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RoutePath {
     raw: String,
@@ -24,14 +21,12 @@ pub(crate) struct RoutePath {
 }
 
 impl RoutePath {
-    /// Reads a path. `{{` and `}}` are literal braces.
+    /// Parse a path, treating `{{` and `}}` as literal braces.
     ///
     /// # Panics
     ///
-    /// Panics when a `{` or a `}` has no pair: a `{` that is not closed
-    /// before the next `/` or `{`, or a `}` that closes nothing. It is a typo,
-    /// and it would otherwise read as a wrong parameter name or as an escape
-    /// that nobody wrote.
+    /// Panics for an unmatched `}`, or a `{` not closed before the next `/`
+    /// or `{`.
     pub(crate) fn parse(path: &str) -> Self {
         let unbalanced = || -> ! { panic!("{path}: a `{{` or a `}}` of the route has no pair") };
         let mut parts = Vec::new();
@@ -71,12 +66,12 @@ impl RoutePath {
         }
     }
 
-    /// The path as it was given to the router.
+    /// Return the path as it was given to the router.
     pub(crate) fn as_str(&self) -> &str {
         &self.raw
     }
 
-    /// The names of the `{name}` and `{*name}` parts, in order.
+    /// Return the names of the `{name}` and `{*name}` parts, in order.
     pub(crate) fn parameters(&self) -> Vec<&str> {
         self.parts
             .iter()
@@ -87,11 +82,10 @@ impl RoutePath {
             .collect()
     }
 
-    /// This path as a route of a router that is nested under `prefix`.
+    /// Join this path under `prefix` as `axum::Router::nest` does.
     ///
-    /// It joins the two as `axum::Router::nest` does. The `/` of the nested
-    /// router is served at the prefix itself, and a prefix that ends with a
-    /// `/` keeps it: `/` under `/v1/` is `/v1/`, not `/v1`.
+    /// A nested `/` resolves to the prefix. A trailing slash is preserved:
+    /// `/` under `/v1/` is `/v1/`, not `/v1`.
     pub(crate) fn nested_under(&self, prefix: &str) -> Self {
         if prefix.ends_with('/') {
             Self::parse(&format!("{prefix}{}", self.raw.trim_start_matches('/')))
@@ -102,14 +96,12 @@ impl RoutePath {
         }
     }
 
-    /// The path as a key of `paths` in the document. A wildcard `{*rest}` is
-    /// the plain parameter `{rest}` there.
+    /// Return the `paths` key, converting `{*rest}` to `{rest}`.
     ///
     /// # Panics
     ///
-    /// Panics when the path has a literal `{` or `}`. A path of the document
-    /// has no way to escape a brace, so `/a/{{b}}` would read as a parameter
-    /// `b` that the operation does not have.
+    /// Panics if the path contains a literal `{` or `}`. Document paths cannot
+    /// escape braces, so `/a/{{b}}` appears to have a `b` parameter.
     pub(crate) fn to_openapi(&self) -> String {
         let mut path = String::new();
         for part in &self.parts {

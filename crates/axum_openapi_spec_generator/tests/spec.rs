@@ -1,4 +1,4 @@
-//! The rules of the generated document, each on the smallest router that shows it.
+//! Check generated document rules with minimal routers.
 
 use axum::body::Body;
 use axum::extract::{Extension, Form, FromRequestParts, Path, Query};
@@ -189,9 +189,9 @@ async fn by_org(Path(path): Path<OrgOnly>) -> Json<u32> {
     Json(path.org)
 }
 
-/// axum reads a struct by name and ignores the route parameters that it
-/// does not name, so the route still serves requests. The document must
-/// still list every `{name}` of the path, as `OpenAPI` requires.
+/// Check that the document lists every `{name}`, as `OpenAPI` requires.
+///
+/// axum reads struct fields by name and ignores unmatched route parameters.
 #[tokio::test]
 async fn a_struct_may_name_only_some_route_parameters() {
     let api = || ApiRouter::new().route("/orgs/{org}/members/{id}", get(by_org));
@@ -311,7 +311,9 @@ fn an_enum_of_names_is_one_route_parameter() {
     assert_eq!(parameters.map(Vec::len), Some(1));
 }
 
-/// One parameter is one segment of the path, and axum reads one value from it.
+/// Check that `finish` panics for an extractor that cannot read the route.
+///
+/// Each path parameter supplies one value from one path segment.
 fn assert_cannot_read_the_route(api: ApiRouter) {
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| finish(api)));
     let panic = panic.expect_err("`finish` must panic");
@@ -331,7 +333,7 @@ fn a_parameter_that_is_not_one_value_panics() {
     assert_cannot_read_the_route(ApiRouter::new().route("/a/{x}/{y}", get(by_list_in_a_tuple)));
 }
 
-/// Axum gives such a handler an empty map or list; it is not an error.
+/// Check that axum accepts an empty map or list when the route has no parameters.
 #[tokio::test]
 async fn a_map_or_a_list_on_a_route_without_parameters_reads_nothing() {
     let api = || ApiRouter::new().route("/a", get(by_map).post(by_list));
@@ -411,7 +413,8 @@ fn a_handler_without_a_name_takes_an_explicit_id() {
 
 const PROBLEM: &str = "application/problem+json";
 
-/// Sends one request, and gives back the response and its body as JSON.
+/// Send a request and return the response, with its body emptied, and the
+/// body decoded as JSON, or `null` if it is not JSON.
 async fn send(api: ApiRouter, request: Request<Body>) -> (Response, Value) {
     let (router, _): (Router, Value) =
         api.finish(json!({ "info": { "title": "t", "version": "1" } }));
@@ -430,12 +433,12 @@ fn request(method: &str, uri: &str, body: Option<(&str, &str)>) -> Request<Body>
     request.body(body).unwrap()
 }
 
-/// The schema of the `media_type` body that the spec gives `status` on `GET` or `POST /tags`.
+/// Return the problem JSON schema for `status` and `method` on `/tags`.
 fn problem_schema<'a>(spec: &'a Value, method: &str, status: &str) -> &'a Value {
     &spec["paths"]["/tags"][method]["responses"][status]["content"][PROBLEM]["schema"]
 }
 
-/// The error of a pretend application: one enum, and one conversion.
+/// Define errors for a test application.
 enum TagError {
     Missing(u32),
     Taken(String),
@@ -516,7 +519,7 @@ async fn every_problem_documents_and_can_send_a_500() {
     let (response, body) = send(api, request("GET", "/tags?org=a&user=0", None)).await;
     assert_eq!(response.status(), 500);
     assert_eq!(response.headers()[CONTENT_TYPE], PROBLEM);
-    // The cause is for the server log, and not for the client.
+    // The cause stays on the server for its log, and the client never sees it.
     assert_eq!(
         body,
         json!({ "type": "about:blank", "title": "Internal Server Error", "status": 500 })
@@ -578,9 +581,10 @@ fn an_extractor_that_can_fail_on_the_server_side_documents_a_500() {
     assert!(response["content"]["text/plain"].is_object());
 }
 
-/// axum answers a `Path` that cannot read the route with a 500, but the
-/// generator panics on each such route, so only the 400 of a value that
-/// does not parse is left.
+/// Check that `Path` documents the 400 for a value that does not parse.
+///
+/// axum returns 500 when `Path` cannot read the route, but the generator
+/// rejects such routes before serving them.
 #[test]
 fn a_path_documents_only_the_400_of_a_value_that_does_not_parse() {
     let spec = finish(ApiRouter::new().route("/one/{id}", get(one)));
@@ -591,7 +595,7 @@ fn a_path_documents_only_the_400_of_a_value_that_does_not_parse() {
     assert_eq!(statuses, ["202", "400"]);
 }
 
-/// An extractor that reads a header and rejects with a `Problem`.
+/// Define an extractor that requires a header and rejects with a `Problem`.
 struct ApiKey;
 
 impl ApiInput for ApiKey {
@@ -626,7 +630,7 @@ fn the_rejection_of_an_extractor_is_documented_from_its_type() {
     assert!(operation["responses"]["401"]["content"]["application/problem+json"].is_object());
 }
 
-/// An extractor that cannot fail.
+/// Define an extractor that cannot fail.
 struct RequestId;
 
 impl ApiInput for RequestId {
@@ -673,7 +677,7 @@ fn a_body_extractor_documents_the_statuses_of_its_axum_rejection() {
     );
 }
 
-/// A response that says which method asked for it.
+/// Define a response with a method-dependent description in the document.
 struct Allowed;
 
 impl axum::response::IntoResponse for Allowed {

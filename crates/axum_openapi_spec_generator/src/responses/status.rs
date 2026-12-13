@@ -6,10 +6,10 @@ use axum::response::{IntoResponse, Response};
 use crate::domain::operation::{ApiOutput, Operation};
 use crate::domain::schema::Schemas;
 
-/// A response with its status code in the type.
+/// Define a response with its status code in the type.
 ///
-/// It replaces axum's `(StatusCode, T)`, whose status the spec cannot see.
-/// A `CODE` outside `100..=999` does not compile.
+/// Use this in place of axum's `(StatusCode, T)`, whose status the spec cannot see.
+/// A `CODE` outside `100..=999` fails compilation when the response is used.
 ///
 /// # Examples
 ///
@@ -38,7 +38,8 @@ use crate::domain::schema::Schemas;
 pub struct Status<const CODE: u16, T>(pub T);
 
 impl<const CODE: u16, T> Status<CODE, T> {
-    /// Evaluated when the type is used, so a bad `CODE` is a compile error.
+    /// A `CODE` out of range is a compile error in code that builds or documents a `Status`:
+    /// each of those evaluates this. A type that nothing builds or documents compiles.
     const IN_RANGE: () = assert!(
         100 <= CODE && CODE <= 999,
         "the CODE of `Status<CODE, T>` is not a status code"

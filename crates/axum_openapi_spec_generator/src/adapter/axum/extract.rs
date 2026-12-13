@@ -1,8 +1,7 @@
-//! [`ApiInput`] for axum's extractors.
+//! Implement [`ApiInput`] for axum's extractors.
 //!
-//! Each impl documents what the extractor reads, and names the rejection
-//! that axum returns when the extractor fails. The responses of each
-//! rejection are in `rejection.rs`.
+//! Each impl identifies its extractor's rejection. `rejection.rs` documents
+//! the responses for those rejections.
 
 use std::convert::Infallible;
 
@@ -37,20 +36,18 @@ impl<T: JsonSchema> ApiInput for Query<T> {
     }
 }
 
-/// `Path<Struct>` reads the route parameters by name. `Path<(A, B)>` and
-/// `Path<A>` read them by position. `Path<HashMap<String, V>>`, `Path<Vec<V>>`,
-/// `Path<[V; N]>` and `Path<Vec<(String, V)>>` read every route parameter as
-/// a `V`.
+/// Document route parameters read by `Path`.
 ///
-/// A struct may leave out route parameters: axum reads its fields by name
-/// and ignores the rest. Each of its required fields must be a route
-/// parameter, or axum answers every request with a 400.
+/// `Path<Struct>` reads parameters by name. `Path<(A, B)>` and `Path<A>` read
+/// them by position. `Path<HashMap<String, V>>`, `Path<Vec<V>>`, `Path<[V; N]>`
+/// and `Path<Vec<(String, V)>>` read every parameter as a `V`.
 ///
-/// It panics when the type cannot read the parameters of the route, because
-/// axum answers every such request with an error. One parameter is one
-/// segment of the request path, so its type must be one value, such as a
-/// string, a number or an enum of names: not a list, a map, a struct or a
-/// tuple.
+/// A struct can omit route parameters, which axum ignores. Each required field
+/// must match a route parameter, or axum returns a 400.
+///
+/// Spec generation panics when it detects a mismatch between the schema and
+/// route parameters. Each parameter must be a single value, such as a string,
+/// number or enum of names, rather than a list, map, struct or tuple.
 impl<T: JsonSchema> ApiInput for Path<T> {
     type Rejection = PathRejection;
 
@@ -88,8 +85,9 @@ impl<T: JsonSchema> ApiInput for Path<T> {
     }
 }
 
-/// Documents the fields of a `Path<Struct>` that are route parameters. A
-/// field that is not one is never filled, so it is not documented.
+/// Document struct fields that match route parameters.
+///
+/// Fields without a matching parameter are never filled or documented.
 fn document_by_name(schemas: &Schemas, operation: &mut Operation, schema: &Value) {
     let names: Vec<String> = operation
         .path_parameters()
@@ -124,7 +122,7 @@ fn mismatch(operation: &Operation) -> ! {
     );
 }
 
-/// What [`item_of_every_parameter`] finds.
+/// Describe the result of [`item_of_every_parameter`].
 enum Every {
     /// The schema is a map or a list, and this is the schema of one parameter.
     Item(Value),
@@ -134,15 +132,12 @@ enum Every {
     NotACollection,
 }
 
-/// The schema of one route parameter, when `schema` is a map or a list that
-/// takes each of the `count` route parameters: the values of a map, the items
-/// of a list, or the second half of the items of a list of `(name, value)`
-/// pairs.
+/// Find the schema for each route parameter in a map or list.
 ///
-/// A list with a fixed length, such as `[V; 2]`, must have `count` items. An
-/// item of a list that is a tuple must be a pair: axum reads no other tuple
-/// there, and no tuple as the value of a map. On a route without parameters
-/// a map or a list is empty, and documents nothing.
+/// Use map values, list items, or the second item of `(name, value)` pairs.
+/// A fixed-length list such as `[V; 2]` must have `count` items.
+/// Axum accepts only pairs as list tuple items and no tuples as map values.
+/// On a route without parameters, a map or list is empty and documents nothing.
 fn item_of_every_parameter(schema: &Value, count: usize) -> Every {
     let limit = |key: &str| schema.get(key).and_then(Value::as_u64);
     let count = count as u64;
@@ -165,18 +160,17 @@ fn item_of_every_parameter(schema: &Value, count: usize) -> Every {
     }
 }
 
-/// Whether a value of this schema is surely more than one segment of a path
-/// can hold: a list, a tuple, a map or a struct, or a choice with one of them.
+/// Detect schemas that can describe composite path parameter values.
 ///
-/// It names only what is surely wrong. A schema that it does not know, such
-/// as one that accepts anything, is not composite.
+/// Lists, tuples, maps, structs and choices containing them are composite.
+/// Unknown schemas, such as one that accepts anything, are not composite.
 fn is_composite(schemas: &Schemas, schema: &Value) -> bool {
     composite_outside(schemas, schema, &mut Vec::new())
 }
 
-/// [`is_composite`], for a schema inside the named schemas of `inside`. A type
-/// can hold itself, so a name that is met again says nothing new: the first
-/// visit gives the answer.
+/// Check a schema for composite values while tracking references in `inside`.
+///
+/// A repeated reference is not checked again because its first visit covers it.
 fn composite_outside(schemas: &Schemas, schema: &Value, inside: &mut Vec<String>) -> bool {
     let reference = schema.get("$ref").and_then(Value::as_str);
     if let Some(reference) = reference {
@@ -224,7 +218,7 @@ impl ApiInput for Bytes {
     }
 }
 
-// These read nothing that the client must know about, and cannot fail.
+// These extractors add no parameters or body to the specification and cannot fail.
 impl<T> ApiInput for State<T> {
     type Rejection = Infallible;
 }
@@ -235,19 +229,22 @@ impl ApiInput for Uri {
     type Rejection = Infallible;
 }
 
-/// The client sends nothing for an extension. Axum rejects with a 500 when no
-/// layer has set it.
+/// Document an extension that the client does not send.
+///
+/// Axum returns a 500 when no layer has set the extension.
 impl<T> ApiInput for Extension<T> {
     type Rejection = ExtensionRejection;
 }
 
-/// Untyped access to the headers. To document a header, write an extractor
-/// for it and implement [`ApiInput`] with [`ParameterIn::Header`].
+/// Document untyped access to headers.
+///
+/// To document a header, write an extractor and implement [`ApiInput`] with
+/// [`ParameterIn::Header`].
 impl ApiInput for HeaderMap {
     type Rejection = Infallible;
 }
 
-/// Not implemented yet. The handler compiles, and the spec generation stops here.
+/// Spec generation panics for `Form<T>`, although the handler compiles.
 impl<T: JsonSchema> ApiInput for Form<T> {
     type Rejection = FormRejection;
 
