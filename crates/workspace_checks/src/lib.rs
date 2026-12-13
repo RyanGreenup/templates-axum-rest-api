@@ -1,45 +1,49 @@
-//! Architecture checks shared by every workspace crate's tests.
+//! Check architecture rules shared by workspace crate tests.
 //!
-//! Each crate calls [`assert_layers_point_down`] from `tests/architecture.rs`,
-//! and `tests/workspace.rs` in this crate asserts that every member does.
+//! Each crate calls [`assert_layers_point_down`] from `tests/architecture.rs`.
+//! This crate's `tests/workspace.rs` checks each member's test for the function name.
 //!
-//! The check reads source text, not the compiled crate. It sees every
-//! `crate::` and `super::` path, in a `use` item or inline. It does not see a
-//! higher layer that is reached through a re-export in the crate root or
-//! through a macro expansion. Split the layers into crates when you need the
-//! compiler to enforce the direction.
+//! The check reads source text rather than compiled crates.
+//! It scans `crate::` and `super::` paths in `use` items and inline code.
+//! It cannot resolve higher layers through crate-root re-exports or macro expansions.
+//! Split layers into crates to have the compiler enforce their direction.
 
 use std::fs;
 use std::path::Path;
 
 use walkdir::WalkDir;
 
-/// Layers from innermost to outermost. A module may import its own layer or a lower one.
+/// The layer ranks, from innermost to outermost.
 ///
-/// A layer is a module with one of these names, at the crate root or inside a feature module
-/// such as `users::domain`.
+/// A layer may reference its own layer or a lower one. A layer sits at the crate root or
+/// inside another module, such as `users::domain`, and owns every module under it,
+/// whatever its name.
 pub const RANK: &[(&str, u8)] = &[("domain", 0), ("service", 1), ("adapter", 2), ("app", 3)];
 
-/// Panics with every path under `src` that reaches a higher layer.
+/// Assert that paths from layers under `src` do not reach a higher layer.
 ///
 /// # Panics
 ///
-/// Panics when an upward import exists or a source file cannot be read.
+/// Panics if the check finds an upward path, cannot walk a directory under `src` (also when
+/// `src` does not exist), or cannot read a source file in a layer.
 pub fn assert_layers_point_down(src: impl AsRef<Path>) {
     let bad = upward_imports(src.as_ref());
     assert!(bad.is_empty(), "upward imports:\n{}", bad.join("\n"));
 }
 
-/// Lists every line under `src` with a path that reaches a higher layer.
+/// List the source lines under `src` whose paths reach a higher layer.
 ///
 /// Each entry has the form `<file>:<line>: <source line>`.
+/// It skips files outside a layer.
 ///
 /// # Panics
 ///
-/// Panics when a source file cannot be read.
+/// Panics if the check cannot walk a directory under `src` or read a source file in a layer.
+/// A directory that it skipped could hide an upward import.
 pub fn upward_imports(src: &Path) -> Vec<String> {
     let mut bad = vec![];
-    for entry in WalkDir::new(src).sort_by_file_name().into_iter().flatten() {
+    for entry in WalkDir::new(src).sort_by_file_name() {
+        let entry = entry.unwrap_or_else(|error| panic!("walk {}: {error}", src.display()));
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "rs") {
             continue;
@@ -66,7 +70,7 @@ pub fn upward_imports(src: &Path) -> Vec<String> {
     bad
 }
 
-/// The part of the source text that the check needs.
+/// Describe a token used by the source check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Token<'a> {
     Ident(&'a str),
@@ -77,44 +81,125 @@ enum Token<'a> {
     Other,
 }
 
-/// Splits `source` into tokens, each with its 1-based line number. Line comments are skipped.
+/// Split `source` into tokens with 1-based line numbers.
+///
+/// Skip comments. Turn each string and character literal into one [`Token::Other`], so that
+/// a path or a `//` inside one is not read as code.
 fn tokens(source: &str) -> Vec<(usize, Token<'_>)> {
     let mut found = vec![];
-    for (index, line) in source.lines().enumerate() {
-        let mut rest = line.split_once("//").map_or(line, |(code, _)| code);
-        while let Some(first) = rest.chars().next() {
-            let (token, len) = if first.is_alphabetic() || first == '_' {
-                let len = rest
-                    .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                    .unwrap_or(rest.len());
-                (Some(Token::Ident(&rest[..len])), len)
-            } else if rest.starts_with("::") {
-                (Some(Token::PathSep), 2)
-            } else {
-                let token = match first {
-                    '{' => Some(Token::Open),
-                    '}' => Some(Token::Close),
-                    ',' => Some(Token::Comma),
-                    other if other.is_whitespace() => None,
-                    _ => Some(Token::Other),
-                };
-                (token, first.len_utf8())
+    let mut line = 1;
+    let mut rest = source;
+    while let Some(first) = rest.chars().next() {
+        let (token, len) = if rest.starts_with("//") {
+            (None, rest.find('\n').unwrap_or(rest.len()))
+        } else if rest.starts_with("/*") {
+            (None, block_comment_len(rest))
+        } else if let Some(len) = raw_string_len(rest) {
+            (Some(Token::Other), len)
+        } else if first == '"' {
+            (Some(Token::Other), string_len(rest))
+        } else if let Some(len) = char_literal_len(rest) {
+            (Some(Token::Other), len)
+        } else if first.is_alphabetic() || first == '_' {
+            let len = rest
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            (Some(Token::Ident(&rest[..len])), len)
+        } else if rest.starts_with("::") {
+            (Some(Token::PathSep), 2)
+        } else {
+            let token = match first {
+                '{' => Some(Token::Open),
+                '}' => Some(Token::Close),
+                ',' => Some(Token::Comma),
+                other if other.is_whitespace() => None,
+                _ => Some(Token::Other),
             };
-            found.extend(token.map(|token| (index + 1, token)));
-            rest = &rest[len..];
-        }
+            (token, first.len_utf8())
+        };
+        found.extend(token.map(|token| (line, token)));
+        line += rest[..len].matches('\n').count();
+        rest = &rest[len..];
     }
     found
+}
+
+/// The length of the block comment at the start of `rest`. Block comments nest.
+fn block_comment_len(rest: &str) -> usize {
+    let mut depth = 0_usize;
+    let mut index = 0;
+    while index < rest.len() {
+        let here = &rest[index..];
+        if here.starts_with("/*") {
+            depth += 1;
+            index += 2;
+        } else if here.starts_with("*/") {
+            depth -= 1;
+            index += 2;
+            if depth == 0 {
+                return index;
+            }
+        } else {
+            index += here.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    rest.len()
+}
+
+/// The length of the string literal at the start of `rest`, which starts with `"`.
+fn string_len(rest: &str) -> usize {
+    let mut chars = rest.char_indices().skip(1);
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '"' => return index + 1,
+            _ => {}
+        }
+    }
+    rest.len()
+}
+
+/// The length of the raw string literal, such as `r#"..."#`, at the start of `rest`, if any.
+fn raw_string_len(rest: &str) -> Option<usize> {
+    let after_prefix = ["r", "br", "cr"]
+        .iter()
+        .find_map(|prefix| rest.strip_prefix(prefix))?;
+    let hashes = after_prefix.len() - after_prefix.trim_start_matches('#').len();
+    let body = after_prefix[hashes..].strip_prefix('"')?;
+    let close = format!("\"{}", "#".repeat(hashes));
+    let start = rest.len() - body.len();
+    Some(
+        body.find(&close)
+            .map_or(rest.len(), |end| start + end + close.len()),
+    )
+}
+
+/// The length of the character literal at the start of `rest`, if any. A lifetime such as
+/// `'a` is not one.
+fn char_literal_len(rest: &str) -> Option<usize> {
+    let body = rest.strip_prefix('\'')?;
+    let mut chars = body.char_indices();
+    let (_, first) = chars.next()?;
+    if first == '\\' {
+        // An escape: the literal ends at the next quote after the escaped character.
+        chars.next()?;
+        let (end, _) = chars.find(|&(_, c)| c == '\'')?;
+        return Some(1 + end + 1);
+    }
+    let (end, after) = chars.next()?;
+    (after == '\'').then_some(1 + end + 1)
 }
 
 /// A module path from the crate root, such as `["users", "adapter"]`.
 type ModulePath<'a> = Vec<&'a str>;
 
-/// Lists every path that starts at `crate::` or `super::`, written from the crate root, each with
-/// the line number of its first segment after that start.
+/// List `crate::` and `super::` paths relative to the crate root.
 ///
-/// `file_module` is the module that the file defines. A group such as `crate::{a, b::C}` gives
-/// `a` and `b::C`.
+/// Each path includes the line number of its first segment after `crate::` or `super::`.
+/// `file_module` identifies the module that the file defines.
+/// A group such as `crate::{a, b::C}` gives `a` and `b::C`.
 fn crate_paths<'a>(
     tokens: &[(usize, Token<'a>)],
     file_module: &[&'a str],
@@ -148,7 +233,7 @@ fn crate_paths<'a>(
     found
 }
 
-/// Reads one path or group at `tokens[*at]` and moves `at` past it.
+/// Read one path or group at `tokens[*at]` and move `at` past it.
 fn use_tree<'a>(
     tokens: &[(usize, Token<'a>)],
     at: &mut usize,
@@ -201,7 +286,9 @@ fn use_tree<'a>(
     }
 }
 
-/// The module that a source file defines: `src/users/domain.rs` gives `["users", "domain"]`.
+/// Find the module that a source file defines.
+///
+/// `src/users/domain.rs` gives `["users", "domain"]`.
 fn module_of<'a>(src: &Path, file: &'a Path) -> Option<ModulePath<'a>> {
     let relative = file.strip_prefix(src).ok()?;
     let mut modules: ModulePath<'a> = relative
@@ -214,15 +301,15 @@ fn module_of<'a>(src: &Path, file: &'a Path) -> Option<ModulePath<'a>> {
     Some(modules)
 }
 
-/// The rank of the outermost layer on a module path, if the path enters one.
+/// Find the rank of the first layer on a module path, the one that encloses the rest.
 ///
-/// `users::adapter::tests` is in `adapter`. `domain::app` is in `domain`: a layer owns the
-/// modules under it, whatever their names.
+/// A layer owns every module under it, regardless of their names.
+/// For example, `users::adapter::tests` is in `adapter`, and `domain::app` is in `domain`.
 fn layer_of(path: &[&str]) -> Option<u8> {
     path.iter().find_map(|name| rank(name))
 }
 
-/// The rank of the layer with this module name.
+/// Find the rank of the layer with this module name.
 fn rank(name: &str) -> Option<u8> {
     RANK.iter()
         .find(|&&(layer, _)| layer == name)
@@ -241,6 +328,33 @@ mod tests {
             fs::write(path, source).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn reads_code_after_a_string_with_slashes_and_ignores_paths_in_literals_and_comments() {
+        let src = tree(&[(
+            "domain.rs",
+            concat!(
+                "const URL: &str = \"http://x\"; use crate::app::Router;\n",
+                "/* use crate::app::A; /* nested */ use crate::app::B; */\n",
+                "const S: &str = \"crate::app::C\";\n",
+                "const R: &str = r#\"say \"crate::app::D\" \"#;\n",
+                "const Q: char = '\"'; fn f<'a>(x: &'a str) {}\n",
+                "use crate::app::Late;\n",
+            ),
+        )]);
+        let found = upward_imports(src.path());
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].ends_with(":1: const URL: &str = \"http://x\"; use crate::app::Router;"));
+        assert!(found[1].contains(":6: use crate::app::Late;"), "{found:#?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "walk")]
+    fn a_source_tree_that_cannot_be_walked_fails_the_check() {
+        // Before, the check skipped what it could not walk and reported no import.
+        let dir = tempfile::tempdir().unwrap();
+        upward_imports(&dir.path().join("missing"));
     }
 
     #[test]

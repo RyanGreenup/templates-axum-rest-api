@@ -1,7 +1,6 @@
-//! Asserts the workspace rules that Cargo does not enforce on its own.
+//! Assert workspace rules that Cargo does not enforce.
 //!
-//! Each test here turns a mistake that passes `cargo build` into a failure of
-//! `just test`.
+//! Each test turns a mistake that passes `cargo build` into a failure of `just test`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -10,7 +9,7 @@ use std::process::Command;
 
 use walkdir::WalkDir;
 
-/// The tables of a manifest that hold dependencies.
+/// The manifest tables that hold dependencies.
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 fn metadata() -> serde_json::Value {
@@ -36,7 +35,7 @@ fn metadata() -> serde_json::Value {
     run(&root)
 }
 
-/// Manifest paths of every workspace member, as cargo resolves them.
+/// List workspace member manifest paths as Cargo resolves them.
 fn members() -> Vec<PathBuf> {
     metadata()["packages"]
         .as_array()
@@ -50,7 +49,7 @@ fn manifest(path: &Path) -> toml::Table {
     fs::read_to_string(path).unwrap().parse().unwrap()
 }
 
-/// Every dependency of a member manifest, with its value.
+/// List dependencies from a member manifest with their values.
 fn dependencies(manifest: &toml::Table) -> Vec<(&String, &toml::Value)> {
     DEPENDENCY_TABLES
         .iter()
@@ -59,7 +58,7 @@ fn dependencies(manifest: &toml::Table) -> Vec<(&String, &toml::Value)> {
         .collect()
 }
 
-/// The Rust source of a member: every `.rs` file next to its manifest.
+/// Concatenate the `.rs` files under a member's manifest directory.
 fn source_of(manifest: &Path) -> String {
     WalkDir::new(manifest.parent().unwrap())
         .into_iter()
