@@ -331,7 +331,15 @@ describe("the network policy", () => {
     const api = await askFromAnotherPod("ask-api", service.spec.clusterIP, 80);
     expect(api).toContain("is not ready: HTTP/1.1 404 Not Found");
 
-    const probes = await askFromAnotherPod("ask-probes", pod.status.podIP, 3001);
-    expect(probes).toContain(`failed to ask the probe listener on ${pod.status.podIP}:3001`);
+    // The network plugin starts to enforce a policy some seconds after the
+    // pod is ready, and until then the port is open. Ask until it is closed.
+    // A policy that never closes it fails here after a minute.
+    const refused = `failed to ask the probe listener on ${pod.status.podIP}:3001`;
+    const deadline = Date.now() + 60_000;
+    let probes = "";
+    for (let attempt = 0; !probes.includes(refused) && Date.now() < deadline; attempt++) {
+      probes = await askFromAnotherPod(`ask-probes-${attempt}`, pod.status.podIP, 3001);
+    }
+    expect(probes).toContain(refused);
   }, 180_000);
 });
