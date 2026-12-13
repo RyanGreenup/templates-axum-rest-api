@@ -1,18 +1,16 @@
-//! Whether the server wants new traffic.
+//! Track whether the server wants new traffic.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A handle to withdraw readiness
+/// Define the handle that can withdraw readiness.
 ///
-/// This is the only handle that can withdraw readiness. Withdrawing consumes it, so there is no way back [^252f10c]: a server that started to shut down does not
-/// take traffic again.
+/// Withdrawing consumes the only switch, so the server cannot become ready
+/// again after shutdown starts [^252f10c].
 ///
 /// [^252f10c]:
-///     This is just the type system reflecting reality, if a pod goes unhealthy, the
-///     orchestrator could reboot immediately and there's not much we could do about it
-///     on this side. So don't change this in the hope we can change the fundamentals
-///     Signal Processing.
+///     Shutdown cannot be reversed. The load balancer stops routing to the
+///     server, and the process exits after connections drain.
 #[derive(Debug)]
 pub(super) struct ReadinessSwitch(Readiness);
 
@@ -30,9 +28,9 @@ impl ReadinessSwitch {
     }
 }
 
-/// A read-only view of the switch.
+/// Describe a read-only view of readiness.
 ///
-/// A clone is a view the same switch, it's `Arc`.
+/// Clones share the same switch.
 #[derive(Clone, Debug)]
 pub(super) struct Readiness(Arc<AtomicBool>);
 

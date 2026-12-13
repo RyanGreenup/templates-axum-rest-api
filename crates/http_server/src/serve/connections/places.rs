@@ -1,6 +1,7 @@
-//! The cap on the connections of a listener,
+//! Limit and count a listener's open connections.
 //!
-//! These are the places in line that are available for a connection to wait in line.
+//! Each open connection occupies a place. Connections over the cap wait in the
+//! socket queue until a place is free.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -8,10 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// The slots in line for connections of a listener
+/// Define shared capacity for a listener's open connections.
 ///
-/// A clone of this is a handle to the same places. The caller keeps a copy so it
-/// can report how close it is to capacity.
+/// Clones refer to the same places, so a caller can retain one to report capacity.
 #[derive(Clone, Debug)]
 pub(in crate::serve) struct Places {
     limit: usize,
@@ -33,20 +33,17 @@ impl Places {
         self.limit
     }
 
-    /// The number of connections that are open right now.
-    ///
-    /// This counts occupied places only.
-    ///
+    /// Return the number of occupied places.
     ///
     /// > [!NOTE]
-    /// > This value shouldn't otherwise be derived from the free permits as the accept
-    /// > loop takes a permit for its [`Vacancy`] before a connection arrives, so
-    /// > `limit` subtract free permits could be over by one while the loop holds a spot
-    /// > and exact while it's waiting.
+    /// > The accept loop reserves a [`Vacancy`] before a connection arrives.
+    /// > Subtracting free permits from `limit` can therefore overcount by one.
     pub(in crate::serve) fn open(&self) -> usize {
         self.open.load(Ordering::Relaxed)
     }
 
+    /// Reserve a place for the next connection.
+    ///
     /// The semaphore is never closed, so this returns `None` only in theory.
     pub(super) async fn next_vacancy(&self) -> Option<Vacancy> {
         let permit = self.free.clone().acquire_owned().await.ok()?;
@@ -57,7 +54,7 @@ impl Places {
     }
 }
 
-/// A free place that is reserved for the next connection.
+/// Define a free place reserved for the next connection.
 pub(super) struct Vacancy {
     permit: OwnedSemaphorePermit,
     open: Arc<AtomicUsize>,
@@ -73,10 +70,9 @@ impl Vacancy {
     }
 }
 
-/// The place of one open connection.
+/// Define the place occupied by one open connection.
 ///
-///
-/// Dropping it frees the place, the place is also freed when the task of the connection panics.
+/// Dropping the place frees it, including when the connection task panics.
 pub(super) struct Place {
     _permit: OwnedSemaphorePermit,
     open: Arc<AtomicUsize>,

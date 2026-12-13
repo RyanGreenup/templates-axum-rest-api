@@ -1,4 +1,4 @@
-//! Runs the API and probe listeners through graceful shutdown.
+//! Run the API and probe listeners through graceful shutdown.
 
 use axum::Router;
 use tokio::sync::oneshot;
@@ -103,7 +103,7 @@ mod tests {
     /// Port `0` asks the operating system for a free port.
     const ANY_LOCAL_PORT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
-    /// Indicates the upper bound for a test to pass.
+    /// The longest a test may take to pass.
     const TOO_LONG: Duration = Duration::from_secs(10);
 
     /// A limit that a test should not reach.

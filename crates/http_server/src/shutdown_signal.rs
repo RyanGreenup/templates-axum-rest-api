@@ -1,10 +1,10 @@
-//! The signals that ask the process to stop.
+//! Handle process shutdown signals.
 
 use std::future::pending;
 
 use tokio::signal;
 
-/// Resolves when the process receives Ctrl+C or, on Unix, `SIGTERM`.
+/// Wait for Ctrl+C or, on Unix, `SIGTERM`.
 ///
 /// Pass it to [`Serve::with_graceful_shutdown`](crate::Serve::with_graceful_shutdown).
 ///

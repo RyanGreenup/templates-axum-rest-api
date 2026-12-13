@@ -1,4 +1,4 @@
-//! Takes the next connection off a listening socket, past the errors on the way.
+//! Accept the next connection, retrying after errors.
 
 use std::io;
 use std::net::SocketAddr;
@@ -9,35 +9,30 @@ use tokio::time::sleep;
 
 use super::places::{Place, Vacancy};
 
-/// Duration to pause after an accept error that is not the client's fault.
+/// The delay before a retry, after an accept error that is not about one client.
 ///
-/// Such an error is usually insufficient file descriptors, so the retry must wait for them to
-/// come available.
+/// The delay allows time for resources such as file descriptors to become available.
 const ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
 
 pub(super) struct Accepted {
     pub(super) stream: TcpStream,
-    /// Usually the load balancer / reverse proxy, not the end user.
+    /// The load balancer or reverse proxy address, when one connects to the server.
     pub(super) peer: SocketAddr,
     pub(super) place: Place,
 }
 
-/// Returns the next connection that the kernel has queued on `listener`.
+/// Accept the next connection queued on `listener` into a reserved `vacancy`.
 ///
-/// It takes a [`Vacancy`] because the kernel completes the TCP handshake and queues the
-/// connection before this is called. A connection accepted with no place to serve it would hold
-/// a descriptor and memory over the cap.
+/// The kernel completes the TCP handshake and queues the connection before acceptance.
+/// Reserving a place first prevents accepted connections from exceeding the resource cap.
 ///
-/// This does not return an error, instead it waits, retrying, until an accept succeeds. An error
-/// about one client that gave up in the queue is skipped at once, i.e. if a client died waiting
-/// in line they're pulled out of line and the next client is served, much like _RTA_ /
-/// _Vic Roads_. Any other error is logged and tried again after a duration of [`ACCEPT_BACKOFF`].
+/// Retry immediately after a client-specific error. Log other errors and retry after
+/// [`ACCEPT_BACKOFF`].
 pub(super) async fn accept_into(vacancy: Vacancy, listener: &TcpListener) -> Accepted {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
-                // Responses are small and written at once, so the delay that
-                // Nagle's algorithm adds only costs latency.
+                // Small responses are written at once, so Nagle's algorithm adds latency.
                 if let Err(error) = stream.set_nodelay(true) {
                     tracing::debug!(%peer, %error, "set_nodelay failed");
                 }

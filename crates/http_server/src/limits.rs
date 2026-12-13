@@ -1,12 +1,9 @@
-//! The limits that keep the server inside its resources.
+//! Define the server's resource limits.
 
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-/// Describes the limits of the API listener.
-///
-/// These limits ensure a listening server will remain within its allocated
-/// resources, rather than e.g. crawling or OOM.
+/// Define the API listener's resource limits.
 ///
 /// # Examples
 ///
@@ -23,10 +20,8 @@ use std::time::Duration;
 pub struct Limits {
     /// Maximum number of open connections.
     ///
-    /// Additional connections wait in the queue of the socket.
-    ///
-    /// Each connection consumes a file descriptor, which the kernel configures with an
-    /// upper bound, e.g. Linux:
+    /// Additional connections wait in the socket queue. Each open connection uses a file
+    /// descriptor, subject to the process limit. For example, on Linux:
     ///
     /// ```sh
     /// ulimit -Sn
@@ -38,27 +33,24 @@ pub struct Limits {
     /// 524288
     /// ```
     ///
-    /// Set this well above the number of connections that the load balancer keeps open to make sure
-    /// a connection that sends a request isn't left waiting in a queue without a response.
+    /// Set this above the number of connections kept open by the load balancer.
+    /// Otherwise, a connection with a request can wait in the queue without a response.
     ///
-    /// This cap guards both descriptors and memory, so the server should only reach it
-    /// when something is wrong. To refuse excess work, use the `max_requests` limit, which
-    /// answers immediately with e.g. `503`, otherwise a client will connect past the
-    /// load balancer / reverse proxy and sit in a queue with no connection or feedback.
+    /// This cap guards descriptors and memory. Use `max_requests` to refuse excess work
+    /// immediately with `503` rather than leave clients waiting in the connection queue.
     pub max_connections: NonZeroUsize,
     /// Maximum number of requests in progress at once, summed across all connections together.
     ///
-    /// A request over this limit gets `503 Service Unavailable` immediately and does
-    /// not start. The load balancer / reverse proxy can use that signal to then send
-    /// it to another replica.
+    /// A request over this limit receives `503 Service Unavailable` immediately.
+    /// The load balancer or reverse proxy can use that signal to select another replica.
     ///
-    /// Set this to the number of requests that the handlers, and resources backing
-    /// them, can deal with at once. Without this limit, the only upper bound is
-    /// `max_connections`.
+    /// Set this to the concurrency that handlers and their backing resources can support.
+    /// Without this limit, `max_connections` is the only upper bound.
     pub max_requests: NonZeroUsize,
     /// Maximum number of connections that can wait in the queue of the socket.
     ///
-    /// The kernel lowers a larger number to its own maximum. On Linux, that maximum is `net.core.somaxconn`.
+    /// The kernel lowers a larger number to its own maximum, which on Linux is
+    /// `net.core.somaxconn`.
     ///
     /// ```bash
     /// sysctl net.core.somaxconn
@@ -70,48 +62,35 @@ pub struct Limits {
     /// 4096
     /// ```
     ///
-    /// Keep this value small. The server can't put a deadline on a connection in the
-    /// queue. The client will see an open connection (as they got past the reverse
-    /// proxy / load balancer), so it will send a request with no response and no
-    /// connection timeout. If a client gives up waiting in silence its request will
-    /// stay in queue meaning the server later does the cleanup for a client that left,
-    /// this could turn a large spike into a moderate amount of work and drag it out.
+    /// Keep this value small. The server cannot set a deadline on a queued connection.
+    /// A client past the reverse proxy can send a request and wait without a response.
+    /// If the client gives up silently, the server still handles the queued request later.
+    /// A large queue can prolong the work caused by a traffic spike.
     ///
-    /// A short queue refuses the excess connections, and a refused client could then
-    /// retry on another replica. The cost is that a replica may refuse a few
-    /// connections.
+    /// A short queue refuses excess connections, which clients can retry on another replica.
+    /// It can also cause a replica to refuse some connections.
     pub backlog: u32,
-    /// The time a client has to send the headers of each request.
+    /// The time a client has to send each request's headers.
     ///
-    /// Set this above the idle timeout of the load balancer. If it is lower,
-    /// the two can close a connection at the same moment and lose a request.
-    ///
-    /// The time starts when the connection waits for a request. So, this is also the longest time
-    /// that a keep-alive connection stays idle.
-    ///
-    /// hyper has one timer for idle time and for headers, so a client can also take
-    /// this long to send its headers. That's fine because the load balancer / reverse
-    /// proxy in front sends whole requests.
+    /// Set this above the load balancer's idle timeout, so the two never close a connection at
+    /// once and lose a request. The timer runs while the connection waits for a request, so it
+    /// also limits keep-alive idle time: Hyper uses one timer for both. The load balancer or
+    /// reverse proxy in front sends whole requests.
     pub header_read_timeout: Duration,
     /// The time a handler has to answer one request.
     ///
     /// After this time, the client gets `503 Service Unavailable`.
     ///
-    /// The time ends when the handler returns its response, so it does not cover a body
-    /// that the handler streams over (think e.g. SSE as in the context of LLM output).
-    /// Give a handler that streams its own limit.
+    /// The timeout ends when the handler returns its response. It does not cover a streamed
+    /// response body, such as SSE. Give streaming handlers their own limit.
     pub request_timeout: Duration,
     /// The time between the shutdown signal and the end of accepting.
     ///
-    /// In this time, the readiness probe fails (like a non-zero exit code) so the load
-    /// balancer / reverse proxy can use that indication to route traffic to another
-    /// replica. The server continues working as before, like drawing the curtains on a
-    /// restaurant closing up.
+    /// During this delay, readiness fails while the server keeps accepting and answering
+    /// requests, so the load balancer or reverse proxy can move traffic to another replica.
     ///
-    /// Set this above the time that the load balancer needs to stop sending
-    /// requests here. One failed probe is usually not enough for that. The load
-    /// balancer marks the server down only after several failed probes in a
-    /// row, and then needs time to deregister it:
+    /// Set this above the time the load balancer needs to stop sending requests.
+    /// Allow for repeated failed probes and deregistration:
     ///
     /// ```text
     /// probe interval * failure threshold + deregistration time
@@ -120,12 +99,10 @@ pub struct Limits {
     /// For example, a probe every 2 seconds with a threshold of 2, and 1
     /// second to deregister, needs at least 5 seconds.
     ///
-    /// During the delay, each response has `Connection: close`, so each keep-alive
-    /// connection closes after its next response. When the delay ends, the server
-    /// closes the connections that are still idle. If the load balancer sends a request
-    /// on one of them at that moment, the request is lost. A long enough delay means
-    /// that should be rare, because the load balancer has already stopped sending
-    /// requests here.
+    /// During the delay, responses carry `Connection: close`, so keep-alive connections close
+    /// after their next response. When the delay ends, remaining idle connections close.
+    /// A request sent on one at that moment is lost. A sufficient delay makes this rare
+    /// because the load balancer has already stopped sending requests.
     pub shutdown_delay: Duration,
     /// The time open connections have to finish after accepting ends.
     ///

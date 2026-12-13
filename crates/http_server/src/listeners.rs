@@ -11,27 +11,27 @@ use tokio::net::{TcpListener, TcpSocket};
 use self::descriptor_limit::ensure_descriptors_for;
 use crate::limits::{Limits, PROBE_LIMITS};
 
-/// One address for the clients and one for the probes.
+/// Addresss to listen on for API and probes
 ///
-/// The fields are named so that the two cannot be swapped by position.
+/// Ip address and Port for both the API and probe listeners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SocketAddrs {
-    /// Takes the traffic of the clients.
+    /// The address for client traffic.
     pub api: SocketAddr,
-    /// Answers `/livez`, `/readyz` and `/metrics`. Do not route clients here.
+    /// The address for `/livez`, `/readyz` and `/metrics`. Do not route clients here.
     pub probes: SocketAddr,
 }
 
-/// An error that kept the listeners from binding.
+/// Describe a listener binding failure.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum BindError {
-    /// The address is in use, is not local, or needs a permission.
+    /// Creating, configuring, binding or listening on the socket failed.
     #[error("failed to listen on {addr}")]
     Listen {
-        /// The address that was requested.
+        /// The requested address.
         addr: SocketAddr,
-        /// The error from the operating system.
+        /// The operating system error.
         #[source]
         source: io::Error,
     },
@@ -40,30 +40,48 @@ pub enum BindError {
     LocalAddr(#[source] io::Error),
     /// The process cannot open as many connections as [`Limits::max_connections`] allows.
     ///
-    /// A soft limit on open files that is too low is not this error: [`Listeners::bind`] raises
-    /// it to the hard limit. This is a hard limit that is too low.
-    ///
-    /// Without this check the server would start, and then fail to accept at the moment of the
-    /// highest load.
+    /// [`Listeners::bind`] raises a low soft limit up to the hard limit. This error means the
+    /// hard limit is too low.
     #[error(
-        "the limit of {max_connections} connections needs {needed} file descriptors \
-         and the hard limit of the process is {available}; raise it (`ulimit -n`) \
+        "the limit of {max_connections} connections needs {needed} file descriptors, \
+         but the process can open only {available}; raise its limit (`ulimit -n`) \
          or lower the connection limit"
     )]
     DescriptorLimit {
-        /// The connection limit that was requested.
+        /// The requested connection limit.
         max_connections: usize,
-        /// The descriptors that this many connections need.
+        /// The descriptors needed for the connection limit.
         needed: u64,
-        /// The limit on open file descriptors that the process cannot raise.
+        /// The hard limit, or the soft limit when the need is too large to count.
         available: u64,
+    },
+    /// The operating system refused to raise the soft limit on open files, even to the number
+    /// that the connections need.
+    ///
+    /// The hard limit allows the raise, so a cap of the system stops it, such as
+    /// `kern.maxfilesperproc` on macOS. `ulimit -n` cannot lift that cap.
+    #[error(
+        "the limit of {max_connections} connections needs {needed} file descriptors, and the \
+         operating system refused to raise the soft limit from {soft}; lower the connection \
+         limit or raise the system's cap on open files per process"
+    )]
+    DescriptorRaiseRefused {
+        /// The requested connection limit.
+        max_connections: usize,
+        /// The descriptors needed for the connection limit.
+        needed: u64,
+        /// The soft limit, which still applies.
+        soft: u64,
+        /// The error from the last refused raise.
+        #[source]
+        source: io::Error,
     },
 }
 
-/// The bound API socket and probe socket, with the limits they will be served within.
+/// Define bound API and probe sockets with their serving limits.
 ///
-/// Binding and serving are two separate steps so the caller can read the addresses in between.
-/// This is useful when using port `0` (OS inferred port) across worktrees.
+/// Binding is separated from serving so a caller can read port back when using port
+/// `0`.
 #[derive(Debug)]
 pub struct Listeners {
     pub(crate) api: TcpListener,
@@ -73,19 +91,31 @@ pub struct Listeners {
 }
 
 impl Listeners {
-    /// Binds both sockets, like `TcpListener::bind`.
+    /// Bind the API and probe sockets.
     ///
     /// # Errors
     ///
-    /// Returns [`BindError::DescriptorLimit`] if the process cannot open
-    /// `limits.max_connections` connections, also after its soft limit on open files is raised
-    /// to its hard limit, [`BindError::Listen`] if a socket cannot bind, and
-    /// [`BindError::LocalAddr`] if a bound socket does not report its address.
+    /// - [`BindError::DescriptorLimit`]
+    ///   
+    ///   if the hard limit cannot hold the connections, and
+    ///   
+    /// - [`BindError::DescriptorRaiseRefused`]
+    ///   
+    ///   If the system refuses to raise the soft limit.
+    ///   
+    /// - [`BindError::Listen`]
+    ///   
+    ///   if creating, configuring, binding or listening on a socket fails.
+    ///   
+    /// - [`BindError::LocalAddr`]
+    ///   
+    ///   if a bound socket does not report its address.
     #[expect(
         clippy::unused_async,
         reason = "the sockets register with the Tokio runtime, and an async fn can only run inside one"
     )]
     pub async fn bind(addrs: SocketAddrs, limits: Limits) -> Result<Self, BindError> {
+        // Check there's enough file descriptors, otherwise fail fast
         ensure_descriptors_for(limits.max_connections)?;
         let (api, api_addr) = listen_on(addrs.api, limits.backlog)?;
         let (probes, probes_addr) = listen_on(addrs.probes, PROBE_LIMITS.backlog)?;
@@ -100,8 +130,10 @@ impl Listeners {
         })
     }
 
-    /// The addresses that the sockets are bound to, with the ports that the operating system
-    /// selected for port `0`.
+    /// Return the bound addresses.
+    ///
+    /// If you passed port `0` to [`Self::bind`], these addresses report the ports
+    /// that the operating system assigned.
     pub fn local_addrs(&self) -> SocketAddrs {
         self.local_addrs
     }
@@ -114,17 +146,70 @@ fn listen_on(addr: SocketAddr, backlog: u32) -> Result<(TcpListener, SocketAddr)
     Ok((listener, local_addr))
 }
 
-/// `TcpListener::bind` does not take a backlog, so this builds the socket by hand.
+/// The size in bytes to request for each socket buffer.
+///
+/// Without a size, the kernel grows each buffer to several megabytes. Linux doubles the
+/// requested size for its bookkeeping, so each direction holds at most 16 KiB. Socket buffers
+/// count against the container memory budget in `deploy/k8s/deployment.yaml`.
+///
+/// Small buffers can reduce throughput for large responses. For an application that
+/// sends large bodies, raise this and the memory limit together.
+const SOCKET_BUFFER_BYTES: u32 = 8 * 1024;
+
+/// Bind a socket with a backlog
+///
+/// This uses a socket directly because which `TcpListener::bind` does not accept a
+/// bound on the backlog of connections, although `mio` always passes `128`, it's better to be
+/// explicit than trusting.
+///
+///
+/// ## Comparison of `TcpListener` and Sockets
+/// The code traces the same path and ultimately it just wraps `mio::TcpListener`.
+///
+///
+/// 1. Backlog.
+///    - `mio` always passes `128`, this function is variable. Linux also caps the value at `net.core.somaxconn`.
+/// 2. Socket buffers.
+///    - This sets `SO_SNDBUF` and `SO_RCVBUF` before `listen`, so every accepted connection inherits them.
+///    - `TcpListener::bind` leaves the kernel defaults.
+///
+///      The main benefit is a fixed limit on kernel memory for each connection. The cost
+///      is a limit on how fast each connection can send.
+///
+///      ## What the send buffer holds
+///
+///      Configuring `SO_SNDBUF` sets an upper bound on memory and reduces the amount of
+///      memory used by slow readers. `SO_SNDBUF` limits the kernel memory for data
+///      written to the socket that the peer has not acknowledged yet. The kernel keeps
+///      these bytes in case it needs to retransmit them.
+///
+///      The downside is that it can impact throughput. The data in flight cannot exceed
+///      the send buffer:
+///
+///      | RTT                        | Approximate maximum per connection |
+///      | -------------------------- | ---------------------------------- |
+///      | 1 ms (inside the cluster)  | 8 to 16 MB/s                       |
+///      | 20 ms (same region)        | 400 to 800 KB/s                    |
+///      | 100 ms (another continent) | 80 to 160 KB/s                     |
+///
+///      Inside the cluster, this is probably ok (as our consumers are frontend, this
+///      doesn't impact us reading from postgres which would cause problems).
+///
+///      For large downloads to clients far away, this could cause issues, hence noting
+///      it here.
 fn listen_with_backlog(addr: SocketAddr, backlog: u32) -> io::Result<TcpListener> {
     let socket = if addr.is_ipv4() {
         TcpSocket::new_v4()?
     } else {
         TcpSocket::new_v6()?
     };
-    // Lets a restarted server bind while connections of the old process are still in TIME_WAIT.
-    // On Windows the option instead lets a second process take over the port, hence the guard.
+    // Allow a restarted server to bind while old connections remain in TIME_WAIT.
+    // On Windows, this option lets a second process take over the port, so skip it there.
     #[cfg(not(windows))]
     socket.set_reuseaddr(true)?;
+    // Set before `listen`: an accepted connection has the buffer sizes of its listener.
+    socket.set_send_buffer_size(SOCKET_BUFFER_BYTES)?;
+    socket.set_recv_buffer_size(SOCKET_BUFFER_BYTES)?;
     socket.bind(addr)?;
     socket.listen(backlog)
 }

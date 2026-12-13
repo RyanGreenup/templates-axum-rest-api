@@ -1,4 +1,4 @@
-//! The stand-in for `axum::serve`.
+//! Serve an Axum router with probes and graceful shutdown.
 
 mod connections;
 mod probes;
@@ -15,10 +15,9 @@ use axum::Router;
 use self::shutdown::serve_until_shut_down;
 use crate::listeners::Listeners;
 
-/// Serves `app` on the API listener and the probes on the probe listener, like `axum::serve`.
+/// Serve `app` on the API listener and probes on the probe listener.
 ///
-/// The result does nothing until it is given a shutdown signal and awaited. A server that
-/// cannot shut down gracefully does not compile.
+/// The server does nothing until it has a shutdown signal and is awaited.
 ///
 /// # Examples
 ///
@@ -52,7 +51,7 @@ pub fn serve(listeners: Listeners, app: Router) -> Serve {
     Serve { listeners, app }
 }
 
-/// A server that waits for its shutdown signal. See [`serve`].
+/// Define a server that requires a shutdown signal. See [`serve`].
 #[derive(Debug)]
 #[must_use = "does nothing until `with_graceful_shutdown` is called and its result is awaited"]
 pub struct Serve {
@@ -61,27 +60,20 @@ pub struct Serve {
 }
 
 impl Serve {
-    /// Serves requests until `signal` resolves, then shuts down in four steps:
+    /// Serve requests until `signal` resolves, then shut down
     ///
-    /// 1. The readiness probe indicates failure for a duration of [`Limits::shutdown_delay`].
+    /// Shut down involves the following four steps:
     ///
-    ///    - The API still accepts and answers, which allows the load balancer to stop routing before a client is refused.
-    ///    - Each HTTP/1 response has `Connection: close`
-    ///      - This allows the balancer to give up its connections one by one and not in the middle of a request.
-    /// 2. The API socket closes.
+    /// 1. Fail readiness for [`Limits::shutdown_delay`] while accepting and answering API
+    ///    requests. HTTP/1 responses carry `Connection: close`, so the load balancer can retire
+    ///    connections gradually.
+    /// 2. Close the API socket. Requests in progress finish and idle connections close.
+    /// 3. Wait for API connections to close or [`Limits::shutdown_timeout`] to expire. After the
+    ///    timeout, the remaining tasks run until their connections close or the runtime drops.
+    /// 4. Close the probe socket and wait up to one second for probe connections to finish.
+    ///    The probes stay up during the API drain, to report the server as live but not ready.
     ///
-    ///    Requests in progress finish, and idle connections close.
-    /// 3. Every API connection is closed, or [`Limits::shutdown_timeout`] is over.
-    ///
-    ///    This cannot kill the tasks, they'll keep running until the runtime is dropped.
-    /// 4. The probe socket closes, and the server waits up to one second for
-    ///    existing probe connections to finish.
-    ///
-    ///    The probes answer up until here, so the orchestrator (e.g. load balancer /
-    ///    reverse proxy) knows there is a live server that is not ready during the
-    ///    drain.
-    ///
-    /// An error on one connection or on an accept is logged and does not stop the server.
+    /// Connection and accept errors are logged and do not stop the server.
     ///
     /// [`Limits::shutdown_delay`]: crate::Limits::shutdown_delay
     /// [`Limits::shutdown_timeout`]: crate::Limits::shutdown_timeout
@@ -97,7 +89,7 @@ impl Serve {
     }
 }
 
-/// A server that is ready to run. Await it. See [`Serve::with_graceful_shutdown`].
+/// Define a server ready to run when awaited. See [`Serve::with_graceful_shutdown`].
 #[must_use = "futures do nothing unless awaited"]
 pub struct WithGracefulShutdown<F> {
     listeners: Listeners,

@@ -1,4 +1,4 @@
-//! Accepts connections on one socket, serves a router on them, and drains them at shutdown.
+//! Accept connections on one socket, serve a router, and drain connections at shutdown.
 
 mod accept;
 mod drain;
@@ -23,30 +23,35 @@ pub(super) use self::places::Places;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ConnectionTimeouts {
-    /// How long a client has to send the headers of each request. It also caps how long a
-    /// keep-alive connection may stay idle. Passed to Hyper's `header_read_timeout`.
+    /// Time allowed to send each request's headers, including keep-alive idle time.
+    /// Passed to Hyper's `header_read_timeout`.
     pub(super) header_read: Duration,
     /// How long open connections have to finish once the listener stops accepting.
     pub(super) drain: Duration,
 }
 
-/// Serves `router` with fixed connection count until `stop_accepting` resolves.
+/// The most bytes that one connection buffers in each direction.
 ///
-/// Serves `router` until `stop_accepting` resolves, then stops accepting and lets
-/// requests in progress finish. Returns when every connection has closed or
-/// `timeouts.drain` runs out, whichever comes first.
+/// Requests with a request line and headers larger than this receive a `431`.
+/// Hyper defaults to about 408 KiB, which slow clients can hold for
+/// [`ConnectionTimeouts::header_read`]. This cap fits connection buffers within the
+/// memory budget in `deploy/k8s/deployment.yaml`.
 ///
+/// Node.js also limits request headers to 16 KiB.
+const MAX_BUFFER_BYTES: usize = 16 * 1024;
+
+/// Serve `router` until `stop_accepting` resolves, then drain connections.
+///
+/// Return when all connections close or `timeouts.drain` expires.
 /// At most `places.limit()` connections are open at once. Keep a clone of `places`
 /// to read the count.
 ///
-/// When `timeouts.drain` ends the wait, nothing stops the tasks of the remaining connections.
-/// They run until their connections end or the runtime drops. Normally the process exits next,
-/// which does both. A caller that keeps running must expect those tasks to hold their sockets
-/// and clones of the router for as long as their clients stay.
+/// If the drain times out, remaining connection tasks continue until their connections
+/// end or the runtime drops. They retain their sockets and router clones while running.
 ///
-/// A handler reads the peer address with the `ConnectInfo<SocketAddr>` extractor.
-/// Behind a reverse proxy / load balancer every request will have the same address
-/// so handlers (and logs) should respect `X-Forwarded-For`.
+/// Handlers can extract the peer address with `ConnectInfo<SocketAddr>`. Behind a
+/// reverse proxy or load balancer, this is the proxy address. Only trust
+/// `X-Forwarded-For` when a trusted proxy controls it.
 pub(super) async fn serve_connections(
     listener: TcpListener,
     router: Router,
@@ -57,12 +62,12 @@ pub(super) async fn serve_connections(
     let mut http1 = http1::Builder::new();
     http1
         .timer(TokioTimer::new())
-        .header_read_timeout(timeouts.header_read);
+        .header_read_timeout(timeouts.header_read)
+        .max_buf_size(MAX_BUFFER_BYTES);
     let drain = Drain::new();
 
     let accept_and_spawn = async {
-        // The excess waits in the queue of the socket. This protects the process from running out
-        // of file descriptors and memory if more connections arrive than can be held.
+        // Excess connections wait in the socket queue, limiting descriptor and memory use.
         while let Some(vacancy) = places.next_vacancy().await {
             let Accepted {
                 stream,
@@ -79,8 +84,7 @@ pub(super) async fn serve_connections(
             let connection = drain.track(
                 http1.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service)),
             );
-            // Not awaited inline: a slow client would freeze out everyone else until
-            // `header_read` expires.
+            // Spawn each connection so a slow client cannot block other clients.
             tokio::spawn(async move {
                 if let Err(error) = connection.await {
                     tracing::debug!(%peer, %error, "connection ended with an error");
@@ -94,8 +98,7 @@ pub(super) async fn serve_connections(
         () = stop_accepting => {}
     }
 
-    // Closed before the drain, so new clients go to another replica instead of lining up just as
-    // we close up shop.
+    // Close the listener before draining so new clients can reach another replica.
     drop(listener);
     drain.finish_within(timeouts.drain).await;
 }
@@ -115,13 +118,12 @@ mod tests {
 
     use super::*;
 
-    /// The longest a test waits for one step. A step that takes longer fails the test.
+    /// The longest a test waits for one step.
     ///
     /// Raise this if tests time out on slow CI, such as GitHub Actions.
     const TOO_LONG: Duration = Duration::from_secs(10);
 
-    /// A limit that no test may reach. It is far above `TOO_LONG`, so a test that waits for it
-    /// fails on `TOO_LONG` first, even on a slow machine.
+    /// A limit longer than `TOO_LONG`, so a test times out before it reaches this.
     const NEVER: Duration = Duration::from_mins(10);
 
     /// Long enough for the server to answer if it is going to.
@@ -181,8 +183,7 @@ mod tests {
         Router::new().route("/", get(async || "hello"))
     }
 
-    /// Returns a router with its `started` and `release` signals. The handler notifies `started`
-    /// when it runs, then answers only after a notification on `release`.
+    /// Build a router whose handler signals `started` and waits for `release`.
     fn gated() -> (Router, Arc<Notify>, Arc<Notify>) {
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -202,7 +203,7 @@ mod tests {
         stream.write_all(request.as_bytes()).await.unwrap();
     }
 
-    /// Reads until the server closes the connection.
+    /// Read until the server closes the connection.
     async fn read_all(stream: &mut TcpStream) -> String {
         let mut response = String::new();
         timeout(TOO_LONG, stream.read_to_string(&mut response))
@@ -218,8 +219,7 @@ mod tests {
         read_all(&mut stream).await
     }
 
-    /// Waits until the listener counts `expected` open connections. The connection's task
-    /// updates the count a moment after the client acts.
+    /// Wait for the open connection count, which connection tasks update asynchronously.
     async fn open_becomes(places: &Places, expected: usize) {
         timeout(TOO_LONG, async {
             while places.open() != expected {
@@ -243,6 +243,35 @@ mod tests {
         let response = read_all(&mut stream).await;
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.ends_with(&client), "{response}");
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn headers_over_the_buffer_cap_are_refused() {
+        let server = start(hello(), ROOMY, PATIENT).await;
+        let mut stream = TcpStream::connect(server.addr).await.unwrap();
+        // The headers do not end, so only the cap can make the server answer.
+        let head = format!(
+            "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {}",
+            "x".repeat(MAX_BUFFER_BYTES)
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let response = read_all(&mut stream).await;
+        assert!(response.starts_with("HTTP/1.1 431 "), "{response}");
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn headers_under_the_buffer_cap_are_served() {
+        let server = start(hello(), ROOMY, PATIENT).await;
+        let mut stream = TcpStream::connect(server.addr).await.unwrap();
+        let request = format!(
+            "GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\nX-Pad: {}\r\n\r\n",
+            "x".repeat(MAX_BUFFER_BYTES - 1024)
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let response = read_all(&mut stream).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         server.stop().await;
     }
 

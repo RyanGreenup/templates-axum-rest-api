@@ -1,8 +1,6 @@
-//! A client for `GET /readyz`, for a health check in a place that has no `curl`.
+//! Check `GET /readyz` without an external HTTP client.
 //!
-//! A container image that holds only the server binary has no shell and no HTTP client. Its
-//! health check runs the binary again, and the binary asks the running server through this
-//! module.
+//! A container health check can run the server binary again to query the running server.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -13,18 +11,16 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-/// The time the connection has to open. The server is on this machine or next to it, so a
-/// connect that needs longer goes to an address that drops it.
+/// The deadline to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The time the server has to answer on an open connection. A probe handler does no work, so a
-/// server that needs longer is not healthy.
+/// The deadline to send the request and read the response.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The most bytes of the answer that are read. The status line is in the first few.
+/// The most bytes of the response that the check reads.
 const ANSWER_LIMIT: u64 = 1024;
 
-/// The reason a server did not pass [`check_ready`].
+/// Describe a failed [`check_ready`].
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ReadyError {
@@ -37,7 +33,7 @@ pub enum ReadyError {
         #[source]
         source: io::Error,
     },
-    /// The server accepted the connection and did not answer in time.
+    /// Sending the request or reading the response timed out.
     #[error("no answer from the probe listener on {addr} in {} seconds", ANSWER_TIMEOUT.as_secs())]
     NoAnswer {
         /// The address that was asked.
@@ -49,8 +45,8 @@ pub enum ReadyError {
         /// The address that was asked.
         addr: SocketAddr,
     },
-    /// The server answered with a status other than `200`, or with a line that is not HTTP. It
-    /// answers `503` while it shuts down.
+    /// The response status is not HTTP/1 `200`, or the first line is not HTTP.
+    /// The server answers `503` during shutdown.
     #[error("the server on {addr} is not ready: {status_line}")]
     NotReady {
         /// The address that was asked.
@@ -60,18 +56,31 @@ pub enum ReadyError {
     },
 }
 
-/// Asks the probe listener of a running server for `GET /readyz`, and succeeds on a `200`.
+/// Check the probe listener's `GET /readyz` endpoint for an HTTP/1 `200` status.
 ///
-/// `probes` is the address that the server was told to listen on, see
-/// [`SocketAddrs::probes`](crate::SocketAddrs::probes). An unspecified address, such as
-/// `0.0.0.0`, stands for every interface of the machine. It is asked on the loopback address of
-/// the same family.
+/// Takes the IP / Port as input (more specifically the configured
+/// [`SocketAddrs::probes`](crate::SocketAddrs::probes) address). An unspecified
+/// address, such as `0.0.0.0`, uses the loopback address of the same family.
 ///
 /// # Errors
 ///
-/// Fails if the connection does not open in one second, if the server does not send a status
-/// line in two more, or if that line is not an HTTP `200`. Only the first line of the answer is
-/// read, so a peer that keeps the connection open does not delay the result.
+/// - [`ReadyError::Unreachable`]
+///   
+///   if the connection fails or takes more than a second,
+///   
+/// - [`ReadyError::NoAnswer`]
+///   
+///   if the answer takes more than two seconds,
+///   
+/// - [`ReadyError::Closed`]
+///   
+///   if the server sends doesn't send anything,  
+///
+/// - [`ReadyError::NotReady`] for a status other than HTTP/1 `200`.
+///
+/// This only reads the first line of the answer, up to 1 KiB, this means a server that sends the line
+/// and keeps the connection open does not delay the result. A server that stops partway
+/// through the line delays it until the two-second timeout.
 ///
 /// # Examples
 ///
@@ -103,15 +112,14 @@ pub async fn check_ready(probes: SocketAddr) -> Result<(), ReadyError> {
     }
 }
 
-/// True for the status line of an HTTP/1 answer with the status `200`, such as
-/// `HTTP/1.1 200 OK`.
+/// Check whether a status line reports HTTP/1 `200`, such as `HTTP/1.1 200 OK`.
 fn is_ok(status_line: &str) -> bool {
     let mut words = status_line.split_whitespace();
     let version = words.next().unwrap_or_default();
     version.starts_with("HTTP/1.") && words.next() == Some("200")
 }
 
-/// The address to connect to for a listener that was bound to `listening`.
+/// Map an unspecified listening address to its family's loopback address.
 fn reachable(listening: SocketAddr) -> SocketAddr {
     let ip = match listening.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -121,8 +129,7 @@ fn reachable(listening: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, listening.port())
 }
 
-/// Sends the request on an open connection and returns the first line of the answer, within
-/// [`ANSWER_TIMEOUT`].
+/// Send the request and read the first response line within [`ANSWER_TIMEOUT`].
 async fn answer(stream: TcpStream, addr: SocketAddr) -> Result<String, ReadyError> {
     match timeout(ANSWER_TIMEOUT, first_line(stream, addr)).await {
         Ok(Ok(line)) if line.is_empty() => Err(ReadyError::Closed { addr }),
@@ -132,8 +139,10 @@ async fn answer(stream: TcpStream, addr: SocketAddr) -> Result<String, ReadyErro
     }
 }
 
-/// Reads up to the first line feed and no further: the peer may keep the connection open after
-/// its answer, or reset it. The line is empty if the peer closed the connection and sent nothing.
+/// Send the request and read through the first line feed, EOF, or the byte limit.
+///
+/// A peer can keep the connection open or reset it after answering.
+/// If the peer sends nothing before closing, return an empty line.
 async fn first_line(mut stream: TcpStream, addr: SocketAddr) -> io::Result<String> {
     let request = format!("GET /readyz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await?;

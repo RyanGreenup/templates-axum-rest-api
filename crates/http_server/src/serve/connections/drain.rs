@@ -1,17 +1,14 @@
-//! Ends the connections of a listener at shutdown, within a time limit.
+//! Drain a listener's connections at shutdown within a time limit.
 
 use std::time::Duration;
 
 use hyper_util::server::graceful::{GracefulConnection, GracefulShutdown};
 use tokio::time::sleep;
 
-/// Tracks the open connections of one listener
+/// Track a listener's connections for graceful shutdown.
 ///
-/// Tracks the open connections so that shutdown can close them and wait for them.
-///
-/// When the drain starts, each connection finishes its request in progress and
-/// closes. A connection that doesn't have any requests in progress will close
-/// immediately.
+/// During draining, each connection finishes its request in progress and closes.
+/// Idle connections close immediately.
 pub(super) struct Drain {
     graceful: GracefulShutdown,
 }
@@ -23,12 +20,10 @@ impl Drain {
         }
     }
 
-    /// Track a connection to be drained
+    /// Track a connection for draining.
     ///
-    /// Registers a connection to drain at shutdown. Takes ownership of the connection
-    /// to ensure only the tracked future can be run.
-    ///
-    /// The drain considers the connection as open until the result is dropped.
+    /// The returned future owns the connection. The drain counts it as open until
+    /// the future is dropped.
     pub(super) fn track<C: GracefulConnection>(
         &self,
         connection: C,
@@ -36,12 +31,10 @@ impl Drain {
         self.graceful.watch(connection)
     }
 
-    /// Tells tracked connections to end
+    /// Signal tracked connections to close and wait up to `limit`.
     ///
-    /// Returns when all tracked connectisons are closed or `limit` is over, whichever comes first.
-    ///
-    /// Connections still open when the limit ends keep running, the drain does not
-    /// orchestrate third party tasks.
+    /// If the limit expires, open connections keep running because the drain does not
+    /// own their tasks.
     pub(super) async fn finish_within(self, limit: Duration) {
         tokio::select! {
             () = self.graceful.shutdown() => tracing::info!("all connections closed"),
