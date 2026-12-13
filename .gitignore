@@ -19,3 +19,4 @@ backend.hcl
 # deployment, and what the lookups found in its account.
 cdk.out/
 cdk.context.json
+.codegraph
