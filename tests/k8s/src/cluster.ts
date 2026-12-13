@@ -31,6 +31,15 @@ process.env.TESTCONTAINERS_RYUK_DISABLED ??= "true";
 export const K3S_IMAGE = "rancher/k3s:v1.35.8-k3s1";
 
 /**
+ * The node port that `startCluster` publishes on the host.
+ *
+ * A test that needs many connections to the API gives it a Service of type
+ * `NodePort` on this port. `kubectl get --raw` goes through the API server,
+ * one request at a time.
+ */
+export const API_NODE_PORT = 30080;
+
+/**
  * Define a k3s container with a private `cgroup` namespace, as k3d does.
  *
  * The stock module shares the host `cgroup` namespace and bind-mounts
@@ -57,6 +66,7 @@ class PrivateCgroupK3sContainer extends K3sContainer {
 export async function startCluster(): Promise<StartedK3sContainer> {
   return new PrivateCgroupK3sContainer(K3S_IMAGE)
     .withCommand(["server", "--disable=traefik", "--disable=servicelb"])
+    .withExposedPorts(API_NODE_PORT)
     .withStartupTimeout(180_000)
     .start();
 }

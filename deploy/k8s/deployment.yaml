@@ -100,12 +100,50 @@ spec:
               drop: ["ALL"]
           # Equal memory requests and limits avoid eviction for unpromised
           # memory. The CPU limit permits bursts up to one core.
+          #
+          # The memory limit must hold the worst case that the clients can
+          # cause. With the default limits of the server and of the API:
+          #
+          #   registry       10,000 users of at most 400 bytes         4 MiB
+          #   requests       500 in progress, each a 4 KiB body or
+          #                  a page of 50 users and its JSON          16 MiB
+          #   responses      1,000 connections, each with the JSON
+          #                  of a page that its client does not
+          #                  read                                     16 MiB
+          #   buffers        1,000 connections, each with 16 KiB
+          #                  of headers that its client does not
+          #                  finish                                   16 MiB
+          #   sockets        1,000 connections, each with 16 KiB in
+          #                  the send buffer and 16 KiB in the
+          #                  receive buffer of the kernel             32 MiB
+          #   connections    1,000 tasks and their state               8 MiB
+          #
+          # That is 92 MiB. The connections line is an estimate and the
+          # others are bounds. The rest of the limit is for the process
+          # itself. The memory of the kernel for a socket counts against
+          # the limit like the memory of the process does.
+          #
+          # Raise this limit before you raise --max-connections,
+          # --max-requests, the body limit (MAX_BODY_BYTES), the page size
+          # (PageSize::MAX), the registry limit (Users::DEFAULT_LIMIT), or
+          # in http_server the buffer of a connection (MAX_BUFFER_BYTES)
+          # or of a socket (SOCKET_BUFFER_BYTES).
+          #
+          # `just k8s-test` holds every connection full at once under this
+          # limit. Without the two buffer limits it ends in `OOMKilled`.
+          #
+          # The server writes no file, but its log counts as ephemeral
+          # storage, and it writes one line for each request. The kubelet
+          # keeps up to 5 log files of 10 MiB by default and looks at their
+          # size only every 10 seconds, so a burst of requests can pass a
+          # small limit before the log is rotated, and the pod is then
+          # evicted. Keep this limit far above what the kubelet keeps.
           resources:
             requests:
               cpu: 50m
-              memory: 64Mi
-              ephemeral-storage: 16Mi
+              memory: 128Mi
+              ephemeral-storage: 256Mi
             limits:
               cpu: "1"
-              memory: 64Mi
-              ephemeral-storage: 16Mi
+              memory: 128Mi
+              ephemeral-storage: 256Mi

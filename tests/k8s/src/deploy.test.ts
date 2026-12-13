@@ -10,12 +10,13 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { StartedK3sContainer } from "@testcontainers/k3s";
 import { parse } from "yaml";
-import { K3S_IMAGE, kubectl, kubectlOk, run, startCluster } from "./cluster.ts";
+import { API_NODE_PORT, K3S_IMAGE, kubectl, kubectlOk, run, startCluster } from "./cluster.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const manifests = join(repo, "deploy/k8s");
@@ -51,7 +52,10 @@ interface Pod {
     phase: string;
     podIP: string;
     conditions?: { type: string; status: string }[];
-    containerStatuses?: { restartCount: number }[];
+    containerStatuses?: {
+      restartCount: number;
+      lastState?: { terminated?: { reason: string } };
+    }[];
   };
 }
 
@@ -107,6 +111,66 @@ async function askFromAnotherPod(name: string, host: string, port: number): Prom
   }
   const logs = await kubectlOk(k3s, ["logs", "--namespace=default", name]);
   return `${phase}: ${logs}`;
+}
+
+/** Ask the probe listener of the API pod, through the API server. */
+async function askProbes(path: string): Promise<string> {
+  const pod = await apiPod();
+  return kubectlOk(k3s, [
+    "get",
+    "--raw",
+    `/api/v1/namespaces/${NAMESPACE}/pods/${pod.metadata.name}:3001/proxy/${path}`,
+  ]);
+}
+
+/** The value of one gauge of `/metrics`. */
+async function gauge(name: string): Promise<number> {
+  const line = (await askProbes("metrics")).split("\n").find((l) => l.startsWith(`${name} `));
+  return Number(line?.split(" ")[1]);
+}
+
+/** Ask `read` once a second until `done` accepts its answer, for at most `seconds`. */
+async function eventually<T>(
+  seconds: number,
+  read: () => Promise<T>,
+  done: (value: T) => boolean,
+): Promise<T> {
+  let value = await read();
+  for (let attempt = 0; attempt < seconds && !done(value); attempt++) {
+    await Bun.sleep(1000);
+    value = await read();
+  }
+  return value;
+}
+
+/**
+ * Send `total` requests, `clients` at a time, and count the answers by status.
+ *
+ * A request that gets no answer counts under the text of its error.
+ */
+async function flood(
+  total: number,
+  clients: number,
+  send: (index: number) => Promise<Response>,
+): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  let next = 0;
+  const client = async () => {
+    while (next < total) {
+      const index = next++;
+      let answer: string;
+      try {
+        const response = await send(index);
+        await response.arrayBuffer();
+        answer = String(response.status);
+      } catch (error) {
+        answer = `no answer: ${String(error)}`;
+      }
+      counts[answer] = (counts[answer] ?? 0) + 1;
+    }
+  };
+  await Promise.all(Array.from({ length: clients }, client));
+  return counts;
 }
 
 async function diagnostics(): Promise<string> {
@@ -342,4 +406,146 @@ describe("the network policy", () => {
     }
     expect(probes).toContain(refused);
   }, 180_000);
+});
+
+// This block fills the user registry, so it is the last one.
+describe("the deployment under abuse", () => {
+  // The limits of the server. `Users::DEFAULT_LIMIT`, `MAX_BODY_BYTES`,
+  // `PageSize::MAX`, `UserName::MAX_CHARS`, `MAX_BUFFER_BYTES` and
+  // `Limits::default().max_connections` in the crates have the same values.
+  const REGISTRY_LIMIT = 10_000;
+  const MAX_BODY_BYTES = 4 * 1024;
+  const PAGE_SIZE = 50;
+  const MAX_CONNECTIONS = 1000;
+  const MAX_BUFFER_BYTES = 16 * 1024;
+  // The name that takes the most memory: the most characters, of four bytes each.
+  const LARGEST_NAME = "\u{1F600}".repeat(64);
+  // Under `Limits::default().max_requests`, so the server sheds no request.
+  const CLIENTS = 200;
+
+  test("stays up, keeps its limits and answers every request", async () => {
+    // The state of the pod says why a step failed, for example `OOMKilled`.
+    await abuse().catch(async (error: unknown) => {
+      console.error(await diagnostics());
+      throw error;
+    });
+  }, 600_000);
+
+  async function abuse(): Promise<void> {
+    const service = {
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: { name: "abuse", namespace: NAMESPACE },
+      spec: {
+        type: "NodePort",
+        selector: { "app.kubernetes.io/name": "axum-skeleton" },
+        ports: [{ port: 80, targetPort: "http", nodePort: API_NODE_PORT }],
+      },
+    };
+    await k3s.copyContentToContainer([
+      { content: JSON.stringify(service), target: "/tmp/abuse-service.json" },
+    ]);
+    await kubectlOk(k3s, ["apply", "-f", "/tmp/abuse-service.json"]);
+
+    const host = k3s.getHost();
+    const port = k3s.getMappedPort(API_NODE_PORT);
+    const users = `http://${host}:${port}/v1/users`;
+    const post = (body: string) =>
+      fetch(users, { method: "POST", headers: { "content-type": "application/json" }, body });
+    // Every user is as large as a user can be, so that the registry and
+    // each page of the list take the memory that the budget allows them.
+    const create = () => post(JSON.stringify({ name: LARGEST_NAME }));
+    const reachable = await eventually(
+      30,
+      () => fetch(users).then((response) => response.status, () => 0),
+      (status) => status === 200,
+    );
+    expect(reachable).toBe(200);
+
+    // 1. More users than the registry holds. It takes exactly its limit.
+    const spare = 2_000;
+    expect(await flood(REGISTRY_LIMIT + spare, CLIENTS, create)).toEqual({
+      "201": REGISTRY_LIMIT,
+      "507": spare,
+    });
+
+    // 2. More connections than the server opens, and none of them lets go.
+    // Each holds as much memory of the server as one connection can.
+    //
+    // Half never finish their headers, and send almost as many bytes of them
+    // as the server buffers. One more KiB and the server answers `431`.
+    //
+    // Half ask for full pages of the list and never read them. One page fits
+    // in the buffers of the network between the server and this test, and
+    // the server would then hold nothing. So each connection asks for many
+    // pages at once: the buffers on the way fill, and the server keeps the
+    // rest.
+    const head = "GET /v1/users HTTP/1.1\r\nHost: abuse\r\n";
+    const unfinished = `${head}X-Pad: ${"x".repeat(MAX_BUFFER_BYTES - 1024)}`;
+    const unread = `${head}\r\n`.repeat(256);
+    const held = Array.from({ length: MAX_CONNECTIONS + 500 }, (_, index) => {
+      const socket = connect(port, host);
+      socket.on("error", () => {});
+      socket.pause();
+      socket.write(index % 2 === 0 ? unfinished : unread);
+      return socket;
+    });
+    try {
+      const open = () => gauge("http_server_connections_open");
+      expect(await eventually(30, open, (count) => count >= MAX_CONNECTIONS)).toBe(MAX_CONNECTIONS);
+      // Long enough for the kubelet to probe a full server more than once.
+      await Bun.sleep(15_000);
+      expect(await open()).toBe(MAX_CONNECTIONS);
+      expect(JSON.parse(await askProbes("readyz"))).toEqual({ status: "ready" });
+    } finally {
+      for (const socket of held) socket.destroy();
+    }
+    // The places come back. `fetch` keeps some connections open for reuse.
+    const left = await eventually(
+      30,
+      () => gauge("http_server_connections_open"),
+      (count) => count <= CLIENTS,
+    );
+    expect(left).toBeLessThanOrEqual(CLIENTS);
+
+    // 3. Every kind of request at once, on the full registry. A body of
+    // exactly the size limit is the largest that the server reads.
+    const largest = JSON.stringify({ name: "x".repeat(MAX_BODY_BYTES - '{"name":""}'.length) });
+    const kinds: [status: string, send: () => Promise<Response>][] = [
+      ["200", () => fetch(users)],
+      ["400", () => post("{")],
+      ["404", () => fetch(`${users}/0198c0de-0000-7000-8000-000000000000`)],
+      ["405", () => fetch(users, { method: "DELETE" })],
+      ["422", () => post(largest)],
+      ["507", create],
+    ];
+    const each = 500;
+    const answers = await flood(each * kinds.length, CLIENTS, (index) =>
+      kinds[index % kinds.length]![1](),
+    );
+
+    // The same process answered all of it, and it is still in service. This
+    // comes before the answers: a restart explains every answer that is missing.
+    const pod = await apiPod();
+    expect(pod.status.containerStatuses?.[0]?.lastState?.terminated).toBeUndefined();
+    expect(pod.status.containerStatuses?.map((status) => status.restartCount)).toEqual([0]);
+    expect(answers).toEqual(Object.fromEntries(kinds.map(([status]) => [status, each])));
+    expect(pod.status.conditions).toContainEqual(
+      expect.objectContaining({ type: "Ready", status: "True" }),
+    );
+    // Every user is still there, and the pages give each one once.
+    const ids = new Set<string>();
+    let pages = 0;
+    for (let after: string | null = null, last = false; !last; pages++) {
+      const page = (await (
+        await fetch(after === null ? users : `${users}?after=${after}`)
+      ).json()) as { users: { id: string }[]; next: string | null };
+      expect(page.users.length).toBeLessThanOrEqual(PAGE_SIZE);
+      for (const user of page.users) ids.add(user.id);
+      after = page.next;
+      last = after === null;
+    }
+    expect(ids.size).toBe(REGISTRY_LIMIT);
+    expect(pages).toBe(REGISTRY_LIMIT / PAGE_SIZE);
+  }
 });
