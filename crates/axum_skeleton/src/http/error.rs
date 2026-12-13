@@ -27,7 +27,7 @@ pub(crate) enum ApiError {
     /// The route does not support the requested method.
     #[error("method not allowed for this path")]
     MethodNotAllowed,
-    /// The store is full, The text indicates the store.
+    /// The store is full. The text indicates the store.
     ///
     /// `507` distinguishes a full store from `503` load shedding, where retrying
     /// can help, and from `409` conflicts with a resource.
