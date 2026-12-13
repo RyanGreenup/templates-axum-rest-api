@@ -1,5 +1,7 @@
-# One Fargate service runs a site's containers, typically a CMS and frontend
-# communicating over localhost. A shared load balancer routes by host name.
+# One Fargate service runs a site's containers, e.g. a CMS and frontend
+# communicating over localhost or an API server. A shared load balancer routes
+# by host name.
+#
 # Containers reference database, bucket and secret outputs supplied by the caller.
 #
 # The platform or caller owns the VPC, load balancer, certificates and DNS.

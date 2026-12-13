@@ -1,9 +1,9 @@
-# Axum 1
+# Axum Skeleton
 
 Rust workspace. Conventions are in `docs/workspace-checklist.md`; read it before
 adding crates, dependencies or lints.
 
-- Routes, handlers and domain logic go in `crates/axum_1`, which exposes a plain
+- Routes, handlers and domain logic go in `crates/axum_skeleton`, which exposes a plain
   axum `Router`. How a router is served (limits, probes, shutdown) goes in
   `crates/http_server`. `crates/cli` only parses, calls and prints.
 - `crates/axum_openapi_spec_generator` is a vendored work in progress that no

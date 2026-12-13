@@ -58,7 +58,7 @@ fix:
   cargo fmt --all
 
 # build the container image of the API
-docker-build tag="axum-1:local":
+docker-build tag="axum-skeleton:local":
   docker build -f Dockerfile --target runtime -t '{{ tag }}' .
 
 # hadolint on every Dockerfile, then trivy on the build config and the lockfile (needs mise)

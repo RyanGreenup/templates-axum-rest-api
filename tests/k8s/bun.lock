@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "axum-1-k8s-e2e",
+      "name": "axum-skeleton-k8s-e2e",
       "devDependencies": {
         "@testcontainers/k3s": "12.2.0",
         "@types/bun": "1.4.2",

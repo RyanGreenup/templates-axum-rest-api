@@ -17,7 +17,7 @@ publish = false
 # `<name>.workspace = true` and add features locally when they need more.
 [workspace.dependencies]
 # Workspace crates
-axum_1 = { path = "crates/axum_1" }
+axum_skeleton = { path = "crates/axum_skeleton" }
 http_server = { path = "crates/http_server" }
 workspace_checks = { path = "crates/workspace_checks" }
 
@@ -27,6 +27,8 @@ clap = { version = "4.6.9", features = ["derive", "env"] }
 clap_complete = "4.6.12"
 hyper = "1.13.0"
 hyper-util = "0.1.21"
+# Only `std`: the tests need no fork and no timeout of a test case.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 rustix = "1.1.6"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

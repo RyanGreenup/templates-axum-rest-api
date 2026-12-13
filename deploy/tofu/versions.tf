@@ -12,6 +12,6 @@ terraform {
   # The bucket and the region are per account and stay out of the
   # repository: `tofu init -backend-config=backend.hcl`.
   backend "s3" {
-    key = "axum-1/terraform.tfstate"
+    key = "axum-skeleton/terraform.tfstate"
   }
 }

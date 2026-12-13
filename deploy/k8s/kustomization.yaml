@@ -1,14 +1,14 @@
-# The Kubernetes manifests of the `axum-1` API.
+# The Kubernetes manifests of the `axum-skeleton` API.
 #
 #   kubectl apply -k deploy/k8s
-#   kubectl -n axum-1 rollout status deployment/axum-1
+#   kubectl -n axum-skeleton rollout status deployment/axum-skeleton
 #
 # `tests/k8s` applies exactly this directory to a k3s cluster and asserts that
 # it deploys and answers. Run it with `just k8s-test`.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-namespace: axum-1
+namespace: axum-skeleton
 
 resources:
   - namespace.yaml
@@ -22,26 +22,25 @@ resources:
 labels:
   # What a selector may use: these two never change for a running instance.
   - pairs:
-      app.kubernetes.io/name: axum-1
-      app.kubernetes.io/instance: axum-1
+      app.kubernetes.io/name: axum-skeleton
+      app.kubernetes.io/instance: axum-skeleton
     includeSelectors: true
   # Not in a selector: a selector is immutable and the version changes.
-  # `version` is the version in the root Cargo.toml, and a test holds the two
-  # together.
+  # `version` is the version in the root Cargo.toml, and a test keeps that consistent.
   - pairs:
       app.kubernetes.io/version: 0.1.0
       app.kubernetes.io/component: api
-      app.kubernetes.io/part-of: axum-1
+      app.kubernetes.io/part-of: axum-skeleton
       app.kubernetes.io/managed-by: kustomize
     includeTemplates: true
 
 # The image that `just docker-build` makes. A cluster that pulls from a
-# registry sets the registry name and a digest in an overlay:
+# registry can set the registry name and a digest in an overlay:
 #
 #   images:
-#     - name: axum-1
-#       newName: registry.example/axum-1
+#     - name: axum-skeleton
+#       newName: registry.example/axum-skeleton
 #       digest: sha256:...
 images:
-  - name: axum-1
+  - name: axum-skeleton
     newTag: local

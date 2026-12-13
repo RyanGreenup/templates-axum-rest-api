@@ -1,7 +1,7 @@
-//! Command line entry point for `axum-1`.
+//! CLI for `axum-skeleton` API server
 //!
-//! This crate stays thin: it parses arguments, owns the async runtime, hands
-//! the `axum_1` application to `http_server` and prints the result.
+//! This crate parses arguments, owns the async runtime, passes the
+//! `axum_skeleton` application to `http_server`, and prints the result.
 
 mod args;
 
@@ -31,7 +31,7 @@ async fn main() -> ExitCode {
 async fn run(command: Command) -> Result<(), Box<dyn Error>> {
     match command {
         Command::Serve(args) => {
-            let app = axum_1::app();
+            let app = axum_skeleton::app();
 
             let listeners = Listeners::bind(args.addrs(), args.limits()).await?;
             let SocketAddrs { api, probes } = listeners.local_addrs();
@@ -54,7 +54,7 @@ async fn run(command: Command) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Sends the log to stderr, so that stdout holds only the output of the command.
+/// Send logs to stderr so stdout holds only command output.
 fn init_logging(verbose: u8) {
     let level = match verbose {
         0 => LevelFilter::INFO,
@@ -67,7 +67,7 @@ fn init_logging(verbose: u8) {
         .init();
 }
 
-/// Prints an error and each of its causes to stderr, one per line.
+/// Print an error and its causes to stderr, one per line.
 fn report(error: &dyn Error) {
     eprintln!("error: {error}");
     let mut cause = error.source();

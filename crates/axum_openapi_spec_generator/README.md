@@ -4,7 +4,7 @@ Work in progress. A crate that generates an OpenAPI 3.1 document from the
 handlers of an axum router, by accepting simplifying assumptions.
 
 It is vendored into this workspace so that it can grow next to the API.
-Nothing uses it yet: `axum_1` still describes its routes with `utoipa`.
+Nothing uses it yet: `axum_skeleton` still describes its routes with `utoipa`.
 
 ## Goals
 

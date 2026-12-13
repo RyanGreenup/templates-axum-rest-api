@@ -1,10 +1,6 @@
-//! The OpenAPI document of the API
+//! Build and serve the API's OpenAPI document as JSON.
 //!
-//! This contains the OpenAPI specification and the route that serves it. This
-//! module adds the facts about the API as a whole and serves the result as
-//! JSON.
-//!
-//! The features describe their own paths and schemas.
+//! Features describe their own paths and schemas.
 
 use std::sync::Arc;
 
@@ -17,19 +13,24 @@ use utoipa::openapi::OpenApi as Document;
 /// The path that serves the document.
 pub(crate) const PATH: &str = "/openapi.json";
 
-/// The part of the document that no feature owns. The version is the version of this crate.
+/// Define API-wide metadata.
+///
+/// The version is this crate's version.
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "axum-1",
+        title = "axum-skeleton",
         description = "An HTTP API that keeps a registry of users. \
-            An error has the form `{\"error\": \"<message>\"}`.",
+            An error has the form `{\"error\": \"<message>\"}`. \
+            Any request can also get an error that no operation lists: `404` for a path \
+            with no route, `405` for a method that the path does not have, and a `5xx` \
+            from the server in front of the routes, such as `503` when it is at capacity.",
     ),
     tags((name = "users", description = "The user registry.")),
 )]
 struct Base;
 
-/// The document before the features add their paths.
+/// Build the document before features add their paths.
 pub(crate) fn base() -> Document {
     let mut document = Base::openapi();
     // The crate declares no license, and the derive then writes one with an empty name.
@@ -37,7 +38,7 @@ pub(crate) fn base() -> Document {
     document
 }
 
-/// A router that serves `document` at [`PATH`].
+/// Serve `document` at [`PATH`].
 pub(crate) fn route(document: Document) -> Router {
     // The document is built once. Each request serializes the shared copy.
     let document = Arc::new(document);

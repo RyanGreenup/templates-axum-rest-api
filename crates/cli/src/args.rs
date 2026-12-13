@@ -1,5 +1,6 @@
-//! Command line definition.
+//! Define command-line arguments.
 
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::{NonZeroUsize, ParseIntError};
 use std::time::Duration;
@@ -8,17 +9,17 @@ use clap::{ArgAction, Args, Parser, Subcommand};
 use clap_complete::Shell;
 use http_server::{Limits, SocketAddrs};
 
-// `serve` listens on the probe address and `ready` asks it. Both take it from
-// these, so that the two commands cannot come to disagree.
-const HOST_VARIABLE: &str = "AXUM_1_HOST";
+// Share the probe address defaults so `serve` and `ready` agree.
+const HOST_VARIABLE: &str = "AXUM_SKELETON_HOST";
 const DEFAULT_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-const PROBE_PORT_VARIABLE: &str = "AXUM_1_PROBE_PORT";
+const PROBE_PORT_VARIABLE: &str = "AXUM_SKELETON_PROBE_PORT";
 const DEFAULT_PROBE_PORT: u16 = 3001;
 
+/// Run the HTTP API or check its readiness
 #[derive(Debug, Parser)]
-#[command(version, about, arg_required_else_help = true)]
+#[command(version, arg_required_else_help = true)]
 pub(crate) struct Cli {
-    /// Log more to stderr (-v for debug, -vv for trace)
+    /// Log to stderr at debug (-v) or trace (-vv) level
     #[arg(short, long, action = ArgAction::Count, global = true)]
     pub(crate) verbose: u8,
 
@@ -28,99 +29,170 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Start the HTTP server and run it until Ctrl+C or SIGTERM
+    /// Run the HTTP server until Ctrl+C or SIGTERM
+    #[command(defer(with_environment_help))]
     Serve(Serve),
-    /// Ask a running server if it is ready, and exit with 0 if it is
+    /// Check /readyz and exit with 0 on success
+    ///
+    /// If the server is unreachable or not ready, the check exits with 1.
+    /// The check uses the same environment variables as serve.
+    #[command(defer(with_environment_help), verbatim_doc_comment)]
     Ready(Ready),
     /// Print shell completions to stdout
     #[command(hide = true)]
     Completions {
-        /// Shell to generate completions for
+        /// Shell for completions
         shell: Shell,
     },
 }
 
+// Keep -h compact and derive the --help table from the parser's bindings.
+fn with_environment_help(command: clap::Command) -> clap::Command {
+    let bindings = || {
+        command
+            .get_arguments()
+            .filter_map(|arg| arg.get_long().zip(arg.get_env()))
+    };
+    let width = bindings().map(|(flag, _)| flag.len()).max().unwrap_or(0);
+    let mut help = String::from(
+        "Environment:\n  Flags override environment variables. Unset variables use the defaults.\n",
+    );
+    for (flag, variable) in bindings() {
+        write!(help, "\n  --{flag:width$}  {}", variable.display())
+            .expect("writing to a String cannot fail");
+    }
+    command
+        .mut_args(|arg| arg.hide_env(true))
+        .after_long_help(help)
+}
+
+/// Define server options.
+///
 /// Each flag falls back to its environment variable, then to its default.
 #[derive(Debug, Args)]
 pub(crate) struct Serve {
-    /// Address to listen on
-    #[arg(long, env = HOST_VARIABLE, default_value_t = DEFAULT_HOST)]
-    host: IpAddr,
-
-    /// Port to listen on, 0 lets the operating system select one
-    #[arg(short, long, env = "AXUM_1_PORT", default_value_t = 3000)]
-    port: u16,
-
-    /// Port for /livez, /readyz and /metrics, on the same address. Keep it
-    /// away from clients
-    #[arg(long, env = PROBE_PORT_VARIABLE, default_value_t = DEFAULT_PROBE_PORT)]
-    probe_port: u16,
-
-    /// Connections open at once, the rest wait in the queue of the socket
+    /// API and probe IP
     #[arg(
         long,
-        env = "AXUM_1_MAX_CONNECTIONS",
+        help_heading = "Network",
+        value_name = "IP",
+        env = HOST_VARIABLE,
+        default_value_t = DEFAULT_HOST
+    )]
+    host: IpAddr,
+
+    /// API port (0 for auto)
+    ///
+    /// Use 0 to let the operating system choose a free port.
+    #[arg(
+        short,
+        long,
+        help_heading = "Network",
+        env = "AXUM_SKELETON_PORT",
+        default_value_t = 3000
+    )]
+    port: u16,
+
+    /// Keep this port private
+    ///
+    /// This port serves /livez, /readyz and /metrics on the API address.
+    #[arg(
+        long,
+        help_heading = "Network",
+        value_name = "PORT",
+        env = PROBE_PORT_VARIABLE,
+        default_value_t = DEFAULT_PROBE_PORT
+    )]
+    probe_port: u16,
+
+    /// Max open connections
+    ///
+    /// At this limit, new connections wait in the socket queue.
+    #[arg(
+        long,
+        help_heading = "API limits",
+        env = "AXUM_SKELETON_MAX_CONNECTIONS",
         value_name = "COUNT",
         default_value = "1000"
     )]
     max_connections: NonZeroUsize,
 
-    /// Requests in progress at once on the whole server, one over it gets
-    /// a 503 at once
+    /// Max concurrent requests
+    ///
+    /// The server immediately returns HTTP 503 for excess requests.
     #[arg(
         long,
-        env = "AXUM_1_MAX_REQUESTS",
+        help_heading = "API limits",
+        env = "AXUM_SKELETON_MAX_REQUESTS",
         value_name = "COUNT",
         default_value = "500"
     )]
     max_requests: NonZeroUsize,
 
-    /// Connections that can wait in the queue of the socket, the kernel
-    /// lowers a larger number to its own maximum
+    /// Max queued connections
+    ///
+    /// The kernel caps the socket queue at its own limit.
     #[arg(
         long,
-        env = "AXUM_1_BACKLOG",
+        help_heading = "API limits",
+        env = "AXUM_SKELETON_BACKLOG",
         value_name = "COUNT",
         default_value_t = 128
     )]
     backlog: u32,
 
-    /// Time to receive the headers of a request, and the longest idle time
-    /// of a keep-alive connection. Set it above the idle timeout of the proxy
+    /// Header and idle timeout
+    ///
+    /// The timer covers both idle time and the next request's headers.
+    /// Set it above the proxy idle timeout.
     #[arg(
         long,
-        env = "AXUM_1_HEADER_READ_TIMEOUT",
+        help_heading = "API timeouts",
+        verbatim_doc_comment,
+        env = "AXUM_SKELETON_HEADER_READ_TIMEOUT",
         value_name = "SECONDS",
         value_parser = seconds,
         default_value = "75"
     )]
     header_read_timeout: Duration,
 
-    /// Time a handler has to answer before the client gets a 503
+    /// Handler response timeout
+    ///
+    /// If the handler takes longer, the server returns HTTP 503.
     #[arg(
         long,
-        env = "AXUM_1_REQUEST_TIMEOUT",
+        help_heading = "API timeouts",
+        env = "AXUM_SKELETON_REQUEST_TIMEOUT",
         value_name = "SECONDS",
         value_parser = seconds,
         default_value = "10"
     )]
     request_timeout: Duration,
 
-    /// Time the readiness probe fails before the server stops accepting,
-    /// 0 stops at once
+    /// Delay before draining
+    ///
+    /// During the delay, /readyz fails but the API accepts connections.
+    /// In development, use 0 to skip the delay.
     #[arg(
         long,
-        env = "AXUM_1_SHUTDOWN_DELAY",
+        help_heading = "Shutdown",
+        verbatim_doc_comment,
+        env = "AXUM_SKELETON_SHUTDOWN_DELAY",
         value_name = "SECONDS",
         value_parser = seconds,
         default_value = "5"
     )]
     shutdown_delay: Duration,
 
-    /// Time open connections have to finish after the server stops accepting
+    /// Time to finish requests
+    ///
+    /// This timeout starts when the server stops accepting connections.
+    /// Set it above --request-timeout.
     #[arg(
         long,
-        env = "AXUM_1_SHUTDOWN_TIMEOUT",
+        help_heading = "Shutdown",
+        verbatim_doc_comment,
+        env = "AXUM_SKELETON_SHUTDOWN_TIMEOUT",
         value_name = "SECONDS",
         value_parser = seconds,
         default_value = "20"
@@ -149,19 +221,30 @@ impl Serve {
     }
 }
 
-/// Readiness
+/// Define readiness options.
 ///
-/// Takes the address from the same variables as `serve`, this ensures health check
-/// in the environment of the server doesn't need any arguments.
+/// These options use the same address variables as `serve`.
+/// A health check in the server environment needs no arguments.
 #[derive(Debug, Args)]
 pub(crate) struct Ready {
-    /// Address the server listens on, an unspecified one such as 0.0.0.0
-    /// is asked on loopback
-    #[arg(long, env = HOST_VARIABLE, default_value_t = DEFAULT_HOST)]
+    /// Server IP address
+    ///
+    /// For 0.0.0.0 or ::, the check uses the local loopback address.
+    #[arg(
+        long,
+        value_name = "IP",
+        env = HOST_VARIABLE,
+        default_value_t = DEFAULT_HOST
+    )]
     host: IpAddr,
 
-    /// Port of the probes of the server
-    #[arg(long, env = PROBE_PORT_VARIABLE, default_value_t = DEFAULT_PROBE_PORT)]
+    /// Port for /readyz
+    #[arg(
+        long,
+        value_name = "PORT",
+        env = PROBE_PORT_VARIABLE,
+        default_value_t = DEFAULT_PROBE_PORT
+    )]
     probe_port: u16,
 }
 
@@ -188,7 +271,7 @@ mod tests {
 
     #[test]
     fn the_flag_defaults_are_the_library_defaults() {
-        let cli = Cli::try_parse_from(["axum-1", "serve"]).unwrap();
+        let cli = Cli::try_parse_from(["axum-skeleton", "serve"]).unwrap();
         let Command::Serve(serve) = cli.command else {
             panic!("not the serve command");
         };
@@ -198,7 +281,7 @@ mod tests {
     #[test]
     fn the_limit_flags_set_the_limits() {
         let cli = Cli::try_parse_from([
-            "axum-1",
+            "axum-skeleton",
             "serve",
             "--max-connections=7",
             "--max-requests=6",
@@ -227,7 +310,7 @@ mod tests {
     #[test]
     fn the_probes_share_the_host_and_take_their_own_port() {
         let cli = Cli::try_parse_from([
-            "axum-1",
+            "axum-skeleton",
             "serve",
             "--host=::1",
             "--port=8000",
@@ -246,11 +329,15 @@ mod tests {
 
     #[test]
     fn ready_asks_by_default_where_serve_listens_by_default() {
-        let Command::Serve(serve) = Cli::try_parse_from(["axum-1", "serve"]).unwrap().command
+        let Command::Serve(serve) = Cli::try_parse_from(["axum-skeleton", "serve"])
+            .unwrap()
+            .command
         else {
             panic!("not the serve command");
         };
-        let Command::Ready(ready) = Cli::try_parse_from(["axum-1", "ready"]).unwrap().command
+        let Command::Ready(ready) = Cli::try_parse_from(["axum-skeleton", "ready"])
+            .unwrap()
+            .command
         else {
             panic!("not the ready command");
         };
@@ -259,8 +346,8 @@ mod tests {
 
     #[test]
     fn ready_asks_the_probe_port_of_the_host() {
-        let cli =
-            Cli::try_parse_from(["axum-1", "ready", "--host=::", "--probe-port=9000"]).unwrap();
+        let cli = Cli::try_parse_from(["axum-skeleton", "ready", "--host=::", "--probe-port=9000"])
+            .unwrap();
         let Command::Ready(ready) = cli.command else {
             panic!("not the ready command");
         };

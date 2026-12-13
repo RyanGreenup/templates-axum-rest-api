@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "axum-1-cdk",
+      "name": "axum-skeleton-cdk",
       "dependencies": {
         "aws-cdk-lib": "2.278.0",
         "constructs": "10.8.1",

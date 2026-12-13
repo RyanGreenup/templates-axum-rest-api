@@ -1,32 +1,30 @@
-//! End-to-end tests that run the compiled `axum-1` binary.
+//! Test the compiled `axum-skeleton` binary end to end.
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
-/// Name of the binary under test.
-const NAME: &str = "axum-1";
+/// The name of the binary under test.
+const NAME: &str = "axum-skeleton";
 
-/// Path to the binary, which cargo builds before integration tests run.
-const BIN: &str = env!("CARGO_BIN_EXE_axum-1");
+/// The path of the binary that Cargo builds before integration tests.
+const BIN: &str = env!("CARGO_BIN_EXE_axum-skeleton");
 
-/// The binary, without the `AXUM_1_*` variables of the shell that runs the
-/// tests. Each flag falls back to one, so an inherited variable would change
-/// what a test sees.
+/// Create a command without inherited `AXUM_SKELETON_*` variables.
+///
+/// These variables otherwise change flag defaults.
 fn command() -> Command {
     let mut command = Command::new(BIN);
     for (name, _) in env::vars_os() {
-        if name.to_string_lossy().starts_with("AXUM_1_") {
+        if name.to_string_lossy().starts_with("AXUM_SKELETON_") {
             command.env_remove(name);
         }
     }
     command
 }
 
-/// The binary, started by a shell that first sets its limit on open files
-/// with `ulimit <limit>`. The limit of a process is the one thing here that
-/// a flag or a variable cannot set.
+/// Create a command that sets its open-file limit with `ulimit <limit>`.
 #[cfg(unix)]
 fn under_descriptor_limit(limit: &str) -> Command {
     let binary = command();
@@ -53,8 +51,9 @@ fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 
-/// A running `serve` command. Dropping it stops the process, also when the
-/// test panics.
+/// Manage a running `serve` command.
+///
+/// Dropping it stops the process, even if the test panics.
 struct Serving {
     child: Child,
     /// Kept open: the server would fail to print to a closed pipe.
@@ -66,14 +65,14 @@ struct Serving {
 }
 
 impl Serving {
-    /// Starts the server on ports that the operating system selects and
-    /// waits until it prints its addresses.
+    /// Start the server on OS-selected ports and wait for it to print its addresses.
     fn start() -> Self {
         Self::spawn(&mut command())
     }
 
-    /// Like `start`, in a process whose soft limit on open files is
-    /// `soft_limit`. Its hard limit stays that of the tests.
+    /// Start the server with the given open-file soft limit.
+    ///
+    /// The hard limit remains the test process's limit.
     #[cfg(unix)]
     fn start_with_soft_descriptor_limit(soft_limit: u32) -> Self {
         Self::spawn(&mut under_descriptor_limit(&format!("-S -n {soft_limit}")))
@@ -105,12 +104,12 @@ impl Serving {
         }
     }
 
-    /// Sends one HTTP/1.1 request to the API and returns the whole response.
+    /// Send one HTTP/1.1 request to the API and return the whole response.
     fn request(&self, head: &str, body: &str) -> String {
         Self::exchange(&self.authority, head, body)
     }
 
-    /// Sends one `GET` to the probe listener and returns the whole response.
+    /// Send one `GET` to the probe listener and return the whole response.
     fn probe(&self, path: &str) -> String {
         Self::exchange(&self.probe_authority, &format!("GET {path}"), "")
     }
@@ -143,10 +142,10 @@ impl Drop for Serving {
 fn serve_answers_http_requests() {
     let server = Serving::start();
 
-    let created = server.request("POST /users", r#"{"name":"Ada"}"#);
+    let created = server.request("POST /v1/users", r#"{"name":"Ada"}"#);
     assert!(created.starts_with("HTTP/1.1 201 Created"), "{created}");
 
-    let listed = server.request("GET /users", "");
+    let listed = server.request("GET /v1/users", "");
     assert!(listed.starts_with("HTTP/1.1 200 OK"), "{listed}");
     assert!(listed.contains(r#""name":"Ada""#), "{listed}");
 }
@@ -202,15 +201,17 @@ fn ready_takes_the_address_from_the_variables_of_serve() {
     let (host, port) = server.probe_authority.rsplit_once(':').unwrap();
     let output = command()
         .arg("ready")
-        .env("AXUM_1_HOST", host)
-        .env("AXUM_1_PROBE_PORT", port)
+        .env("AXUM_SKELETON_HOST", host)
+        .env("AXUM_SKELETON_PROBE_PORT", port)
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
-/// A container runtime often starts a process with a soft limit of 1024 and
-/// a far higher hard limit. The default connection limit needs 1048.
+/// Check that the server starts under a common container soft limit.
+///
+/// A container runtime often sets a soft limit of 1024 and a much higher hard limit.
+/// The default connection limit needs 1048 file descriptors.
 #[cfg(unix)]
 #[test]
 fn serve_starts_with_its_defaults_under_a_soft_descriptor_limit_of_1024() {
@@ -225,8 +226,9 @@ fn serve_starts_with_its_defaults_under_a_soft_descriptor_limit_of_1024() {
     );
 }
 
-/// The hard limit is the one that the server cannot raise. `ulimit -n` sets
-/// the soft limit and the hard limit together.
+/// Verify that the server rejects an insufficient hard limit.
+///
+/// The server cannot raise the hard limit. `ulimit -n` sets both limits.
 #[cfg(unix)]
 #[test]
 fn serve_fails_under_a_hard_descriptor_limit_below_its_connection_limit() {
@@ -239,8 +241,8 @@ fn serve_fails_under_a_hard_descriptor_limit_below_its_connection_limit() {
     let stderr = stderr(&output);
     assert!(
         stderr.contains(
-            "error: the limit of 1000 connections needs 1048 file descriptors \
-             and the hard limit of the process is 1024"
+            "error: the limit of 1000 connections needs 1048 file descriptors, \
+             but the process can open only 1024"
         ),
         "{stderr}"
     );

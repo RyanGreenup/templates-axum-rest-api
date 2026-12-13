@@ -1,6 +1,6 @@
 {
-  "app": "bun run bin/axum-1.ts",
+  "app": "bun run bin/axum-skeleton.ts",
   "context": {
-    "name": "axum-1"
+    "name": "axum-skeleton"
   }
 }

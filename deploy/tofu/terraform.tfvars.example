@@ -9,4 +9,4 @@ subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 zone_name = "example.com"
 hostname  = "api.example.com"
 
-# image = "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-1/api@sha256:..."
+# image = "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-skeleton/api@sha256:..."

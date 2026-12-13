@@ -15,7 +15,7 @@ import { K3sContainer, type StartedK3sContainer } from "@testcontainers/k3s";
  * You're on the hook for cleaning up by running and actioning:
  *
  * ```sh
- * docker ps --filter label=axum-1.k8s-e2e=true
+ * docker ps --filter label=axum-skeleton.k8s-e2e=true
  * ```
  *
  * [^7301ed2]:
@@ -44,7 +44,7 @@ class PrivateCgroupK3sContainer extends K3sContainer {
     // sets it the same way.
     (this.hostConfig as { CgroupnsMode?: string }).CgroupnsMode = "private";
     this.hostConfig.Binds = [];
-    this.withLabels({ "axum-1.k8s-e2e": "true" });
+    this.withLabels({ "axum-skeleton.k8s-e2e": "true" });
   }
 }
 

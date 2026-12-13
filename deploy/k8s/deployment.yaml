@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: axum-1
+  name: axum-skeleton
 spec:
   # Users live in process memory, so replicas would have inconsistent state.
   # Add a PodDisruptionBudget, HorizontalPodAutoscaler and topology spread
@@ -16,13 +16,13 @@ spec:
       maxUnavailable: 0
   selector:
     matchLabels:
-      app.kubernetes.io/name: axum-1
+      app.kubernetes.io/name: axum-skeleton
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: axum-1
+        app.kubernetes.io/name: axum-skeleton
     spec:
-      serviceAccountName: axum-1
+      serviceAccountName: axum-skeleton
       automountServiceAccountToken: false
       # No variable for each Service of the namespace in the environment.
       enableServiceLinks: false
@@ -37,25 +37,25 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: axum-1
+          image: axum-skeleton
           # A tag that is never moved, or a digest: the node may keep its copy.
           imagePullPolicy: IfNotPresent
           args: ["serve"]
           env:
             # Every interface of the pod: the Service and the kubelet come in
             # through the pod address, not through loopback.
-            - name: AXUM_1_HOST
+            - name: AXUM_SKELETON_HOST
               value: "0.0.0.0"
-            - name: AXUM_1_PORT
+            - name: AXUM_SKELETON_PORT
               value: "3000"
-            - name: AXUM_1_PROBE_PORT
+            - name: AXUM_SKELETON_PROBE_PORT
               value: "3001"
             # After SIGTERM, /readyz fails while the server continues to answer.
             # This delay lets proxies remove the endpoint before it refuses clients.
             # See "Probes and shutdown" in README.md.
-            - name: AXUM_1_SHUTDOWN_DELAY
+            - name: AXUM_SKELETON_SHUTDOWN_DELAY
               value: "5"
-            - name: AXUM_1_SHUTDOWN_TIMEOUT
+            - name: AXUM_SKELETON_SHUTDOWN_TIMEOUT
               value: "20"
           ports:
             - name: http

@@ -1,5 +1,5 @@
 {
-  "name": "axum-1-k8s-e2e",
+  "name": "axum-skeleton-k8s-e2e",
   "private": true,
   "type": "module",
   "scripts": {

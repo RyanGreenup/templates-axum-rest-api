@@ -20,13 +20,13 @@ import { K3S_IMAGE, kubectl, kubectlOk, run, startCluster } from "./cluster.ts";
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const manifests = join(repo, "deploy/k8s");
 
-const NAMESPACE = "axum-1";
-const IMAGE = "axum-1:local";
+const NAMESPACE = "axum-skeleton";
+const IMAGE = "axum-skeleton:local";
 const RECOMMENDED_LABELS = {
-  "app.kubernetes.io/name": "axum-1",
-  "app.kubernetes.io/instance": "axum-1",
+  "app.kubernetes.io/name": "axum-skeleton",
+  "app.kubernetes.io/instance": "axum-skeleton",
   "app.kubernetes.io/component": "api",
-  "app.kubernetes.io/part-of": "axum-1",
+  "app.kubernetes.io/part-of": "axum-skeleton",
   "app.kubernetes.io/managed-by": "kustomize",
 };
 
@@ -66,7 +66,7 @@ async function json<T>(args: string[]): Promise<T> {
 
 async function apiPod(): Promise<Pod> {
   const { items } = await json<{ items: Pod[] }>(
-    ns(["get", "pods", "-l", "app.kubernetes.io/name=axum-1"]),
+    ns(["get", "pods", "-l", "app.kubernetes.io/name=axum-skeleton"]),
   );
   expect(items).toHaveLength(1);
   return items[0]!;
@@ -88,7 +88,7 @@ async function askFromAnotherPod(name: string, host: string, port: number): Prom
     "--restart=Never",
     "--command",
     "--",
-    "/usr/local/bin/axum-1",
+    "/usr/local/bin/axum-skeleton",
     "ready",
     `--host=${host}`,
     `--probe-port=${port}`,
@@ -114,7 +114,7 @@ async function diagnostics(): Promise<string> {
     [
       ["get", "all", "-o", "wide"],
       ["describe", "pods"],
-      ["logs", "deployment/axum-1", "--tail=50"],
+      ["logs", "deployment/axum-skeleton", "--tail=50"],
       ["get", "events", "--sort-by=.lastTimestamp"],
     ].map(async (args) => (await kubectl(k3s, ns(args))).output),
   );
@@ -125,7 +125,7 @@ beforeAll(async () => {
   // The image of the Dockerfile, as `just docker-build` makes it.
   await run(["docker", "build", "-f", "Dockerfile", "--target", "runtime", "-t", IMAGE, "."], repo);
 
-  const scratch = await mkdtemp(join(tmpdir(), "axum-1-k8s-"));
+  const scratch = await mkdtemp(join(tmpdir(), "axum-skeleton-k8s-"));
   try {
     const archive = join(scratch, "image.tar");
     await run(["docker", "save", IMAGE, "-o", archive], repo);
@@ -144,7 +144,7 @@ beforeAll(async () => {
 
   const rollout = await kubectl(
     k3s,
-    ns(["rollout", "status", "deployment/axum-1", "--timeout=180s"]),
+    ns(["rollout", "status", "deployment/axum-skeleton", "--timeout=180s"]),
   );
   if (rollout.exitCode !== 0) {
     throw new Error(`${rollout.output}\n${await diagnostics()}`);
@@ -167,7 +167,7 @@ describe("the manifests in deploy/k8s", () => {
       "deployment.apps",
       "networkpolicy.networking.k8s.io",
     ]) {
-      expect(applied).toContain(`${kind}/axum-1 created`);
+      expect(applied).toContain(`${kind}/axum-skeleton created`);
     }
   });
 
@@ -200,10 +200,10 @@ describe("the manifests in deploy/k8s", () => {
     const { items } = await json<{ items: { kind: string; metadata: Metadata }[] }>(
       ns([
         "get",
-        "serviceaccount/axum-1",
-        "service/axum-1",
-        "deployment/axum-1",
-        "networkpolicy/axum-1",
+        "serviceaccount/axum-skeleton",
+        "service/axum-skeleton",
+        "deployment/axum-skeleton",
+        "networkpolicy/axum-skeleton",
       ]),
     );
     expect(items).toHaveLength(4);
@@ -222,7 +222,7 @@ describe("the manifests in deploy/k8s", () => {
 
   test("run the pod as a restricted pod with a read-only root file system", async () => {
     const pod = await apiPod();
-    expect(pod.spec.serviceAccountName).toBe("axum-1");
+    expect(pod.spec.serviceAccountName).toBe("axum-skeleton");
     expect(pod.spec.automountServiceAccountToken).toBe(false);
     // No service account token, and no other volume.
     expect(pod.spec.volumes ?? []).toEqual([]);
@@ -254,7 +254,7 @@ describe("the manifests in deploy/k8s", () => {
     // And from inside the container, as the health check of the image.
     const check = await kubectl(
       k3s,
-      ns(["exec", pod.metadata.name, "--", "/usr/local/bin/axum-1", "ready"]),
+      ns(["exec", pod.metadata.name, "--", "/usr/local/bin/axum-skeleton", "ready"]),
     );
     expect(check.exitCode, check.output).toBe(0);
   });
@@ -274,16 +274,16 @@ describe("the manifests in deploy/k8s", () => {
   test("serve the API through the Service", async () => {
     const endpoints = await json<{
       items: { endpoints?: { conditions?: { ready?: boolean } }[] }[];
-    }>(ns(["get", "endpointslices", "-l", "kubernetes.io/service-name=axum-1"]));
+    }>(ns(["get", "endpointslices", "-l", "kubernetes.io/service-name=axum-skeleton"]));
     const ready = endpoints.items.flatMap((slice) => slice.endpoints ?? []);
     expect(ready.map((endpoint) => endpoint.conditions?.ready)).toEqual([true]);
 
     const users = await kubectlOk(k3s, [
       "get",
       "--raw",
-      `/api/v1/namespaces/${NAMESPACE}/services/http:axum-1:http/proxy/users`,
+      `/api/v1/namespaces/${NAMESPACE}/services/http:axum-skeleton:http/proxy/v1/users`,
     ]);
-    expect(JSON.parse(users)).toEqual([]);
+    expect(JSON.parse(users)).toEqual({ users: [], next: null });
   });
 });
 
@@ -324,7 +324,7 @@ describe("the namespace", () => {
 
 describe("the network policy", () => {
   test("lets another pod reach the API and keeps it from the probe port", async () => {
-    const service = await json<{ spec: { clusterIP: string } }>(ns(["get", "service", "axum-1"]));
+    const service = await json<{ spec: { clusterIP: string } }>(ns(["get", "service", "axum-skeleton"]));
     const pod = await apiPod();
 
     // The API has no /readyz, so a 404 is an answer from the API.

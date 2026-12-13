@@ -1,4 +1,4 @@
-# The `axum-1` API on AWS: one Fargate task behind a public Application Load
+# The `axum-skeleton` API on AWS: one Fargate task behind a public Application Load
 # Balancer, with a certificate and a host name.
 #
 #   tofu init -backend-config=backend.hcl
@@ -18,7 +18,7 @@ provider "aws" {
   default_tags {
     tags = {
       ManagedBy = "opentofu"
-      Stack     = "axum-1"
+      Stack     = "axum-skeleton"
     }
   }
 }
@@ -48,7 +48,7 @@ module "platform" {
   certificate_arn = aws_acm_certificate_validation.this.certificate_arn
 
   # The load balancer must close idle connections before
-  # AXUM_1_HEADER_READ_TIMEOUT, or it can send requests on closed connections.
+  # AXUM_SKELETON_HEADER_READ_TIMEOUT, or it can send requests on closed connections.
   # The module default of 300 seconds exceeds that timeout.
   # tests/plan.tftest.hcl checks the ordering.
   idle_timeout = local.idle_timeout
@@ -100,7 +100,7 @@ module "api" {
       # ECS does not read HEALTHCHECK from the image, so repeat it here.
       # The image has no shell, so invoke the binary directly.
       healthCheck = {
-        command     = ["CMD", "/usr/local/bin/axum-1", "ready"]
+        command     = ["CMD", "/usr/local/bin/axum-skeleton", "ready"]
         interval    = 10
         timeout     = 5
         retries     = 3
@@ -115,13 +115,13 @@ module "api" {
       # tests/plan.tftest.hcl checks that this timeout exceeds that sum.
       stopTimeout = local.stop_timeout
 
-      # Not set: AXUM_1_HOST and the two ports, which the image sets, and
-      # AXUM_1_MAX_CONNECTIONS. Fargate gives a task 65535 file descriptors,
+      # Not set: AXUM_SKELETON_HOST and the two ports, which the image sets, and
+      # AXUM_SKELETON_MAX_CONNECTIONS. Fargate gives a task 65535 file descriptors,
       # so the default of 1000 connections fits, unlike on Kubernetes.
       environment = {
-        AXUM_1_HEADER_READ_TIMEOUT = tostring(local.header_read_timeout)
-        AXUM_1_SHUTDOWN_DELAY      = tostring(local.shutdown_delay)
-        AXUM_1_SHUTDOWN_TIMEOUT    = tostring(local.shutdown_timeout)
+        AXUM_SKELETON_HEADER_READ_TIMEOUT = tostring(local.header_read_timeout)
+        AXUM_SKELETON_SHUTDOWN_DELAY      = tostring(local.shutdown_delay)
+        AXUM_SKELETON_SHUTDOWN_TIMEOUT    = tostring(local.shutdown_timeout)
       }
     }
   }

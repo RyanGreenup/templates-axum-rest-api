@@ -1,4 +1,4 @@
-# Axum 1
+# Axum Skeleton
 
 An axum learning project: an HTTP service that keeps a registry of users in memory.
 
@@ -29,16 +29,16 @@ Each flag of `serve` falls back to an environment variable.
 
 | Flag | Variable | Default | Effect |
 |------|----------|---------|--------|
-| `--host` | `AXUM_1_HOST` | `127.0.0.1` | Address to listen on. |
-| `--port` | `AXUM_1_PORT` | `3000` | Port of the API. |
-| `--probe-port` | `AXUM_1_PROBE_PORT` | `3001` | Port of the probes and the metrics, on the same address. Keep it away from clients. |
-| `--max-connections` | `AXUM_1_MAX_CONNECTIONS` | `1000` | Connections open at once. The rest wait in the queue of the socket. They need file descriptors: the server raises its soft limit (`ulimit -Sn`) as far as its hard limit when it has to, and does not start if the hard limit (`ulimit -Hn`) has no room for them. Set it well above the most connections the load balancer keeps open. |
-| `--max-requests` | `AXUM_1_MAX_REQUESTS` | `500` | Requests in progress at once on the whole server. One over it gets `503` at once and is not started. Set it to what the handlers and the resources behind them can do at once. |
-| `--backlog` | `AXUM_1_BACKLOG` | `128` | Connections that can wait in the queue of the socket. Keep it small, see below. The kernel lowers a larger number to `net.core.somaxconn`. |
-| `--header-read-timeout` | `AXUM_1_HEADER_READ_TIMEOUT` | `75` s | Time to receive the headers of each request. It is also the longest idle time of a keep-alive connection, so set it above the idle timeout of the proxy. |
-| `--request-timeout` | `AXUM_1_REQUEST_TIMEOUT` | `10` s | Time a handler has to answer. After it the client gets `503`. |
-| `--shutdown-delay` | `AXUM_1_SHUTDOWN_DELAY` | `5` s | Time the readiness probe fails before the server stops accepting. Set it above the time the load balancer needs to stop using this server: its probe interval times its failure threshold, plus the time to deregister. Use `0` in development. |
-| `--shutdown-timeout` | `AXUM_1_SHUTDOWN_TIMEOUT` | `20` s | Time open connections have to finish after the server stops accepting. Set it above the request timeout. |
+| `--host` | `AXUM_SKELETON_HOST` | `127.0.0.1` | Address to listen on. |
+| `--port` | `AXUM_SKELETON_PORT` | `3000` | Port of the API. |
+| `--probe-port` | `AXUM_SKELETON_PROBE_PORT` | `3001` | Port of the probes and the metrics, on the same address. Keep it away from clients. |
+| `--max-connections` | `AXUM_SKELETON_MAX_CONNECTIONS` | `1000` | Connections open at once. The rest wait in the queue of the socket. They need file descriptors: when the soft limit (`ulimit -Sn`) is too low, the server raises it to twice what they need and at least 65536, but not above the hard limit (`ulimit -Hn`). It does not start if the hard limit has no room for them. Set it well above the most connections the load balancer keeps open. |
+| `--max-requests` | `AXUM_SKELETON_MAX_REQUESTS` | `500` | Requests in progress at once on the whole server. One over it gets `503` at once and is not started. Set it to what the handlers and the resources behind them can do at once. |
+| `--backlog` | `AXUM_SKELETON_BACKLOG` | `128` | Connections that can wait in the queue of the socket. Keep it small, see below. The kernel lowers a larger number to `net.core.somaxconn`. |
+| `--header-read-timeout` | `AXUM_SKELETON_HEADER_READ_TIMEOUT` | `75` s | Time to receive the headers of each request. It is also the longest idle time of a keep-alive connection, so set it above the idle timeout of the proxy. |
+| `--request-timeout` | `AXUM_SKELETON_REQUEST_TIMEOUT` | `10` s | Time a handler has to answer. After it the client gets `503`. |
+| `--shutdown-delay` | `AXUM_SKELETON_SHUTDOWN_DELAY` | `5` s | Time the readiness probe fails before the server stops accepting. Set it above the time the load balancer needs to stop using this server: its probe interval times its failure threshold, plus the time to deregister. Use `0` in development. |
+| `--shutdown-timeout` | `AXUM_SKELETON_SHUTDOWN_TIMEOUT` | `20` s | Time open connections have to finish after the server stops accepting. Set it above the request timeout. |
 
 A handler that panics gives `500` and the server carries on, unless the build
 sets `panic = "abort"`.
@@ -88,8 +88,8 @@ handlers are.
 
 The probes and the metrics are not logged.
 
-`axum-1 ready` asks `/readyz` of a running server and exits with `0` on a
-`200`. It reads `AXUM_1_HOST` and `AXUM_1_PROBE_PORT` like `serve` does, and
+`axum-skeleton ready` asks `/readyz` of a running server and exits with `0` on a
+`200`. It reads `AXUM_SKELETON_HOST` and `AXUM_SKELETON_PROBE_PORT` like `serve` does, and
 asks an address such as `0.0.0.0` on loopback. It is the health check of the
 container image, which has no `curl`.
 
@@ -122,7 +122,7 @@ the time to see one failed probe.
 
 ```sh
 docker compose up --build --wait   # start, and wait for the health check
-curl http://127.0.0.1:3000/users
+curl http://127.0.0.1:3000/v1/users
 docker compose down
 ```
 
@@ -135,27 +135,27 @@ One setting of the container matters to the server, and `docker-compose.yml`
 has it. With a plain `docker run`, pass it yourself:
 
 ```sh
-docker run --rm -p 127.0.0.1:3000:3000 --stop-timeout 30 axum-1:local
+docker run --rm -p 127.0.0.1:3000:3000 --stop-timeout 30 axum-skeleton:local
 ```
 
 Docker kills a container 10 seconds after `SIGTERM`, and the shutdown takes up
 to 26 seconds with the default limits.
 
-The image sets `AXUM_1_HOST=0.0.0.0`. Publish port 3000 only.
+The image sets `AXUM_SKELETON_HOST=0.0.0.0`. Publish port 3000 only.
 
 ## Kubernetes
 
 ```sh
 just docker-build
 kubectl apply -k deploy/k8s
-kubectl -n axum-1 rollout status deployment/axum-1
+kubectl -n axum-skeleton rollout status deployment/axum-skeleton
 ```
 
 `deploy/k8s` is a kustomize directory:
 
 | File | Holds |
 |------|-------|
-| `namespace.yaml` | The `axum-1` namespace, under the `restricted` Pod Security Standard: enforced at a pinned version, audited and warned at the latest. |
+| `namespace.yaml` | The `axum-skeleton` namespace, under the `restricted` Pod Security Standard: enforced at a pinned version, audited and warned at the latest. |
 | `serviceaccount.yaml` | An account of its own for the pod, with no token mounted. |
 | `deployment.yaml` | One pod: non-root, read-only root file system, no capabilities, the default seccomp profile, requests and limits, and the three probes on the probe port. |
 | `service.yaml` | The API on port 80. The probe port gets no Service. |
@@ -166,7 +166,7 @@ Two things to know before you change it:
 
 - It runs one replica, because the users are in the memory of the process.
   So it has no PodDisruptionBudget, autoscaler or topology spread.
-- The image name is `axum-1:local`, which a node must already hold. For a
+- The image name is `axum-skeleton:local`, which a node must already hold. For a
   cluster that pulls, set the registry and a digest under `images` in an
   overlay.
 
@@ -215,7 +215,7 @@ Four things to know before you change it:
 - It runs one task, for the same reason Kubernetes runs one replica.
 - The load balancer checks `/readyz` on the probe port, and no listener rule
   leads there. Its idle timeout is 60 seconds, below
-  `AXUM_1_HEADER_READ_TIMEOUT`.
+  `AXUM_SKELETON_HEADER_READ_TIMEOUT`.
 - It keeps the default of 1000 connections: Fargate gives a task 65535 file
   descriptors.
 
@@ -247,9 +247,9 @@ git ignores.
 
 | File | Holds |
 |------|-------|
-| `bin/axum-1.ts` | The app: reads the context values and makes the stack. |
-| `lib/axum-1-stack.ts` | The stack, with the settings the server needs and the reason for each. |
-| `test/axum-1-stack.test.ts` | Synthesizes the stack with placeholder lookups and asserts on the template. |
+| `bin/axum-skeleton.ts` | The app: reads the context values and makes the stack. |
+| `lib/axum-skeleton-stack.ts` | The stack, with the settings the server needs and the reason for each. |
+| `test/axum-skeleton-stack.test.ts` | Synthesizes the stack with placeholder lookups and asserts on the template. |
 | `cdk.json` | How the CDK starts the app, and the default `name`. |
 
 What the two have in common is in "AWS (OpenTofu)" above: one task, the health
@@ -267,33 +267,92 @@ differ:
 `just cdk-check` typechecks the package and runs the tests. It needs no AWS
 credentials and makes nothing.
 
+## Migrating from `axum-1`
+
+The project was named `axum-1`. The rename changes every name that a
+deployment uses, and nothing moves a deployment to the new names for you:
+
+- **Environment variables.** `AXUM_1_*` is now `AXUM_SKELETON_*`. The server
+  ignores the old names without a warning, so rename them in every overlay,
+  task definition and compose file.
+- **Binary and image.** Both are `axum-skeleton`. Change the health check
+  command of a container that calls the binary.
+- **Kubernetes.** The namespace and every resource are named `axum-skeleton`.
+  `kubectl apply -k deploy/k8s` makes a second deployment next to the old one.
+  Move the clients, then delete the `axum-1` namespace.
+- **OpenTofu.** The state key is `axum-skeleton/terraform.tfstate` and the
+  default of `name` is `axum-skeleton`. Against the bucket of a live `axum-1`
+  stack, `tofu apply` finds no state and plans a second cluster and load
+  balancer. Either run `tofu destroy` from a checkout before the rename and
+  apply again, or keep the old stack: copy the state object to the new key,
+  set `name = "axum-1"`, and read the plan before you apply it.
+- **CDK.** The stack is `AxumSkeleton`, so `cdk deploy` makes a new stack.
+  Run `cdk destroy` on `Axum1` from a checkout before the rename.
+
 ## API
 
 | Request | Success | Errors |
 |---------|---------|--------|
-| `POST /users` with `{"name": "Ada"}` | `201`, the user, and a `Location` header | `400` malformed JSON, `415` no JSON content type, `422` invalid name or unknown field |
-| `GET /users` | `200` and every user, oldest first | |
-| `GET /users/{id}` | `200` and the user | `400` malformed id, `404` unknown id |
+| `POST /v1/users` with `{"name": "Ada"}` | `201`, the user, and a `Location` header | `400` malformed JSON, `413` body too large, `415` no JSON content type, `422` missing or unknown field, wrong type or invalid name, `507` registry full |
+| `GET /v1/users`, with `?limit=` and `?after=` if needed | `200` and `{"users": [...], "next": ...}`: one page, oldest first | `400` `limit` out of range or malformed `after` |
+| `GET /v1/users/{id}` | `200` and the user | `400` malformed id, `404` unknown id |
 
-An error body has the form `{"error": "<message>"}`.
+An error body has the form `{"error": "<message>"}`. A wrong method on a
+known path gives `405`, and an unknown path gives `404`.
+
+A name must not be blank, must not start or end with white space, must not
+contain control characters, and has at most 64 characters. The registry holds at most
+10,000 users. A request body has at most 4 KiB.
+
+The list comes in pages of at most 50 users, and `limit` asks for fewer.
+`next` is the id of the last user of the page, or `null` on the last page. To
+read every user, repeat the request with `after` set to that `next` until it is
+`null`.
+
+The body limit and the page size are small on purpose. The server holds a
+request body and a response in memory while a client is slow, so these two
+bound the memory that the clients can make it use. See the memory budget in
+`deploy/k8s/deployment.yaml`.
 
 ```sh
-curl -i localhost:3000/users -H 'content-type: application/json' -d '{"name":"Ada"}'
-curl localhost:3000/users
+curl -i localhost:3000/v1/users -H 'content-type: application/json' -d '{"name":"Ada"}'
+curl localhost:3000/v1/users
+curl 'localhost:3000/v1/users?limit=10&after=<the next of the last page>'
 ```
+
+`GET /openapi.json` returns the OpenAPI document. It has no version prefix,
+because it describes every version.
+
+### Design decisions
+
+- **The paths start with `/v1`.** A change that breaks clients goes under
+  `/v2`, next to the old routes.
+- **`app()` takes no arguments.** It builds its own in-memory registry, and
+  nothing in the application is configurable yet. An argument now would be a
+  guess at what a real store needs. When the first store or setting arrives,
+  `app` takes it as an argument, and the `cli` crate, its only caller, passes
+  it in.
+- **A full registry answers `507 Insufficient Storage`.** `503` is what the
+  server answers when it sheds load, where a retry helps, and a full registry
+  stays full until a restart. `409` says the request conflicts with the
+  resource, and the request is valid. A client that does not know `507`
+  treats it as `500`. It is a `5xx` on purpose: the server logs it as an
+  error and a load balancer counts it as one. A full registry refuses the
+  valid requests of every client, and that is an outage of the writes that
+  an operator must see.
 
 Install the binary with `cargo install --path crates/cli`. Shell completions:
 
 ```sh
-axum-1 completions bash > ~/.local/share/bash-completion/completions/axum-1
+axum-skeleton completions bash > ~/.local/share/bash-completion/completions/axum-skeleton
 ```
 
 ## Layout
 
 | Path | Holds |
 |------|-------|
-| `crates/cli/` | The `axum-1` binary. Parses arguments, owns the async runtime, hands the application to the server, prints the result. |
-| `crates/axum_1/` | The application: the `/users` API as a plain axum `Router`, testable without a socket. |
+| `crates/cli/` | The `axum-skeleton` binary. Parses arguments, owns the async runtime, hands the application to the server, prints the result. |
+| `crates/axum_skeleton/` | The application: the `/v1/users` API as a plain axum `Router`, testable without a socket. |
 | `crates/http_server/` | How a `Router` is served: `Listeners::bind` and `serve`, which stand in for `TcpListener::bind` and `axum::serve` and add the limits, the probes and the graceful shutdown. |
 | `crates/axum_openapi_spec_generator/` | Work in progress: an OpenAPI document from the handler types of an axum router. Nothing uses it yet; its README says what it does and what is left. |
 | `crates/workspace_checks/` | Tests that enforce the workspace rules listed below. |
@@ -330,7 +389,7 @@ The container recipes need Docker and [mise](https://mise.jdx.dev), which
 installs the versions of hadolint, trivy, dockle and bun that `mise.toml` pins:
 
 ```sh
-just docker-build # build the image as axum-1:local
+just docker-build # build the image as axum-skeleton:local
 just docker-lint  # hadolint, then trivy on the Dockerfile, the manifests and the lockfiles
 just docker-scan  # build the image, then trivy and dockle on it
 just k8s-test     # deploy deploy/k8s to k3s in a container and assert that it answers
@@ -367,7 +426,7 @@ Modules named `domain`, `service` and `adapter` (innermost to outermost) may
 only import their own layer or a lower one. A layer can sit at the crate root
 or inside a feature module, and modules with other names are not checked.
 
-`crates/axum_1` is split by feature. Each feature holds its own layers and
+`crates/axum_skeleton` is split by feature. Each feature holds its own layers and
 shows the rest of the crate only its routes:
 
 | Module | Holds |
@@ -376,7 +435,7 @@ shows the rest of the crate only its routes:
 | `users` | The user registry. Exposes only `users::routes()`. |
 | `users::domain` | `User`, `UserId` and `UserName`, with the validation of a name. |
 | `users::service` | `Users`, the registry and its operations. |
-| `users::adapter` | The `/users` handlers and their request bodies. |
+| `users::adapter` | The `/v1/users` handlers and their request bodies. |
 | `http` | What the features share: `ApiError`, the extractors and the fallback. |
 
 To add a resource, add a module next to `users` with the same three layers and
@@ -390,7 +449,7 @@ The check reads source text: it sees every `crate::` and
 `crates/cli/src/main.rs` reads like the `main` of an axum example:
 
 ```rust
-let app = axum_1::app();
+let app = axum_skeleton::app();
 
 let listeners = Listeners::bind(args.addrs(), args.limits()).await?;
 serve(listeners, app)
@@ -419,4 +478,4 @@ In `crates/http_server` the modules are:
 | `probes` | The `/livez`, `/readyz` and `/metrics` router. |
 | `readiness` | The one-way switch that `/readyz` and the request policy read. |
 | `shutdown_signal` | Ctrl+C and `SIGTERM`. |
-| `ready_check` | `check_ready`, the client of `/readyz` behind `axum-1 ready`. |
+| `ready_check` | `check_ready`, the client of `/readyz` behind `axum-skeleton ready`. |

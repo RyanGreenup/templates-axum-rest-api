@@ -1,38 +1,31 @@
-# Runs the `axum-1` API from the image that the Dockerfile builds.
+# Runs the `axum-skeleton` API from the image that the Dockerfile builds.
 #
 #   docker compose up --build --wait   # start, and wait for the health check
-#   curl http://127.0.0.1:3000/users
+#   curl http://127.0.0.1:3000/v1/users
 #   docker compose down
 #
-# The server has no TLS and no limit per client. For anything but local use,
-# put a reverse proxy in front and do not publish the port to the network.
+# This is not for production, dev only (no limit per client, no TLS etc.)
 
-name: axum-1
+name: axum-skeleton
 
 services:
   api:
-    image: axum-1:local
+    image: axum-skeleton:local
     build:
       context: .
       dockerfile: Dockerfile
       target: runtime
 
-    # The API only, and only on the loopback address of the host. The probe
-    # port (3001) has /metrics and is not published: other services on the
-    # Compose network reach it as `api:3001`. Set AXUM_1_PUBLISHED_PORT to
-    # move the host port.
     ports:
-      - "127.0.0.1:${AXUM_1_PUBLISHED_PORT:-3000}:3000"
+      - "127.0.0.1:${AXUM_SKELETON_PUBLISHED_PORT:-3000}:3000"
 
-    # The limits of the server, see the table in README.md. The image sets
-    # the host and the two ports. Never set AXUM_1_HOST to a loopback
-    # address here: the published port could not reach the server.
     environment:
-      AXUM_1_MAX_CONNECTIONS: ${AXUM_1_MAX_CONNECTIONS:-1000}
-      AXUM_1_MAX_REQUESTS: ${AXUM_1_MAX_REQUESTS:-500}
-      AXUM_1_REQUEST_TIMEOUT: ${AXUM_1_REQUEST_TIMEOUT:-10}
-      AXUM_1_SHUTDOWN_DELAY: ${AXUM_1_SHUTDOWN_DELAY:-5}
-      AXUM_1_SHUTDOWN_TIMEOUT: ${AXUM_1_SHUTDOWN_TIMEOUT:-20}
+      # The limits of the server
+      AXUM_SKELETON_MAX_CONNECTIONS: ${AXUM_SKELETON_MAX_CONNECTIONS:-1000}
+      AXUM_SKELETON_MAX_REQUESTS: ${AXUM_SKELETON_MAX_REQUESTS:-500}
+      AXUM_SKELETON_REQUEST_TIMEOUT: ${AXUM_SKELETON_REQUEST_TIMEOUT:-10}
+      AXUM_SKELETON_SHUTDOWN_DELAY: ${AXUM_SKELETON_SHUTDOWN_DELAY:-5}
+      AXUM_SKELETON_SHUTDOWN_TIMEOUT: ${AXUM_SKELETON_SHUTDOWN_TIMEOUT:-20}
 
     # The longest shutdown is the shutdown delay plus the shutdown timeout
     # plus one second: 26 seconds with the defaults. Docker kills the process
@@ -41,9 +34,9 @@ services:
 
     restart: unless-stopped
 
-    # The health check is the one of the image: `axum-1 ready`.
+    # The health check is the one of the image: `axum-skeleton ready`.
 
-    # The image has one binary that writes no file and needs no privilege.
+    # The image has one binary that doesn't write to a file doesn't need privileges.
     read_only: true
     cap_drop:
       - ALL

@@ -17,9 +17,9 @@ variable "account_id" {
 }
 
 variable "name" {
-  description = "Name of the cluster, the load balancer and the service, and the prefix of every other resource name. Default \"axum-1\"."
+  description = "Name of the cluster, the load balancer and the service, and the prefix of every other resource name. Default \"axum-skeleton\"."
   type        = string
-  default     = "axum-1"
+  default     = "axum-skeleton"
 }
 
 variable "vpc_id" {
@@ -48,7 +48,7 @@ variable "hostname" {
 }
 
 variable "image" {
-  description = "Full reference of the image to start from, best with a digest: registry/axum-1@sha256:.... Null makes an ECR repository NAME/api and starts from its `bootstrap` tag, which you push. Default null."
+  description = "Full reference of the image to start from, best with a digest: registry/axum-skeleton@sha256:.... Null makes an ECR repository NAME/api and starts from its `bootstrap` tag, which you push. Default null."
   type        = string
   default     = null
 }

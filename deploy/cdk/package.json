@@ -1,5 +1,5 @@
 {
-  "name": "axum-1-cdk",
+  "name": "axum-skeleton-cdk",
   "private": true,
   "type": "module",
   "scripts": {

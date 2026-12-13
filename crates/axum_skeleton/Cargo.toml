@@ -1,5 +1,5 @@
 [package]
-name = "axum_1"
+name = "axum_skeleton"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,8 @@ utoipa-axum.workspace = true
 uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
+# Property tests: a rule is checked on generated inputs and not on a few examples.
+proptest.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 # `util` gives `oneshot`, which sends one request to the router without a socket.

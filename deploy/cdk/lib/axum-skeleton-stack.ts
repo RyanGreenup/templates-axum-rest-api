@@ -1,4 +1,4 @@
-// The `axum-1` API on AWS: one Fargate task behind a public Application Load
+// The `axum-skeleton` API on AWS: one Fargate task behind a public Application Load
 // Balancer, with a certificate and a host name. The same deployment as
 // `deploy/tofu`, written with the AWS CDK.
 //
@@ -44,7 +44,7 @@ export const PROBE_PORT = 3001;
 /**
  * Define the server header read timeout in seconds.
  *
- * See the table in README.md. `test/axum-1-stack.test.ts` checks the timing
+ * See the table in README.md. `test/axum-skeleton-stack.test.ts` checks the timing
  * relationships described below.
  */
 export const HEADER_READ_TIMEOUT = 75;
@@ -58,7 +58,7 @@ export const IDLE_TIMEOUT = 60;
 export const STOP_TIMEOUT = 30;
 
 /** Describe deployment-specific stack settings. */
-export interface Axum1StackProps extends StackProps {
+export interface AxumSkeletonStackProps extends StackProps {
   /**
    * Name of the cluster, the load balancer and the service, and the prefix of
    * every other resource name.
@@ -82,8 +82,8 @@ export interface Axum1StackProps extends StackProps {
   readonly cpuArchitecture?: "X86_64" | "ARM64";
 }
 
-export class Axum1Stack extends Stack {
-  constructor(scope: Construct, id: string, props: Axum1StackProps) {
+export class AxumSkeletonStack extends Stack {
+  constructor(scope: Construct, id: string, props: AxumSkeletonStackProps) {
     super(scope, id, props);
 
     const { name, hostname, zoneName } = props;
@@ -112,7 +112,7 @@ export class Axum1Stack extends Stack {
       internetFacing: true,
       dropInvalidHeaderFields: true,
       // The load balancer must close idle connections before
-      // AXUM_1_HEADER_READ_TIMEOUT, or it can send requests on closed connections.
+      // AXUM_SKELETON_HEADER_READ_TIMEOUT, or it can send requests on closed connections.
       idleTimeout: Duration.seconds(IDLE_TIMEOUT),
     });
 
@@ -191,7 +191,7 @@ export class Axum1Stack extends Stack {
       // ECS does not read HEALTHCHECK from the image, so repeat it here.
       // The image has no shell, so invoke the binary directly.
       healthCheck: {
-        command: ["CMD", "/usr/local/bin/axum-1", "ready"],
+        command: ["CMD", "/usr/local/bin/axum-skeleton", "ready"],
         interval: Duration.seconds(10),
         timeout: Duration.seconds(5),
         retries: 3,
@@ -206,13 +206,13 @@ export class Axum1Stack extends Stack {
       // This timeout must exceed that sum.
       stopTimeout: Duration.seconds(STOP_TIMEOUT),
 
-      // Not set: AXUM_1_HOST and the two ports, which the image sets, and
-      // AXUM_1_MAX_CONNECTIONS. Fargate gives a task 65535 file descriptors,
+      // Not set: AXUM_SKELETON_HOST and the two ports, which the image sets, and
+      // AXUM_SKELETON_MAX_CONNECTIONS. Fargate gives a task 65535 file descriptors,
       // so the default of 1000 connections fits, unlike on Kubernetes.
       environment: {
-        AXUM_1_HEADER_READ_TIMEOUT: String(HEADER_READ_TIMEOUT),
-        AXUM_1_SHUTDOWN_DELAY: String(SHUTDOWN_DELAY),
-        AXUM_1_SHUTDOWN_TIMEOUT: String(SHUTDOWN_TIMEOUT),
+        AXUM_SKELETON_HEADER_READ_TIMEOUT: String(HEADER_READ_TIMEOUT),
+        AXUM_SKELETON_SHUTDOWN_DELAY: String(SHUTDOWN_DELAY),
+        AXUM_SKELETON_SHUTDOWN_TIMEOUT: String(SHUTDOWN_TIMEOUT),
       },
 
       // One log line per request goes to stderr.

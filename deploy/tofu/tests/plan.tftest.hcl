@@ -34,25 +34,25 @@ mock_provider "aws" {
   }
 
   mock_resource "aws_lb" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:loadbalancer/app/axum-1/1" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:loadbalancer/app/axum-skeleton/1" }
   }
 
   mock_resource "aws_lb_listener" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:listener/app/axum-1/1/2" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:listener/app/axum-skeleton/1/2" }
   }
 
   mock_resource "aws_lb_target_group" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:targetgroup/axum-1-api/1" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:000000000000:targetgroup/axum-skeleton-api/1" }
   }
 
   mock_resource "aws_ecs_task_definition" {
-    defaults = { arn = "arn:aws:ecs:ap-southeast-2:000000000000:task-definition/axum-1:1" }
+    defaults = { arn = "arn:aws:ecs:ap-southeast-2:000000000000:task-definition/axum-skeleton:1" }
   }
 
   mock_resource "aws_ecr_repository" {
     defaults = {
-      arn            = "arn:aws:ecr:ap-southeast-2:000000000000:repository/axum-1/api"
-      repository_url = "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-1/api"
+      arn            = "arn:aws:ecr:ap-southeast-2:000000000000:repository/axum-skeleton/api"
+      repository_url = "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-skeleton/api"
     }
   }
 }
@@ -91,7 +91,7 @@ run "plans_the_api" {
 
   assert {
     condition = (
-      output.repository_url == "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-1/api" &&
+      output.repository_url == "000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/axum-skeleton/api" &&
       length(module.api.hostnames) == 1 &&
       module.api.hostnames[0] == "api.example.test"
     )
@@ -116,7 +116,7 @@ run "timings_agree" {
 
   assert {
     condition     = local.header_read_timeout > local.idle_timeout
-    error_message = "AXUM_1_HEADER_READ_TIMEOUT must stay above the idle timeout of the load balancer."
+    error_message = "AXUM_SKELETON_HEADER_READ_TIMEOUT must stay above the idle timeout of the load balancer."
   }
 
   assert {

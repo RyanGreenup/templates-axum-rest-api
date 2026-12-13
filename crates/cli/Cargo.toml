@@ -6,13 +6,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "axum-1"
+name = "axum-skeleton"
 path = "src/main.rs"
-# The binary would document as `axum_1` and collide with the library crate.
+# The binary would document as `axum_skeleton` and collide with the library crate.
 doc = false
 
 [dependencies]
-axum_1.workspace = true
+axum_skeleton.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 http_server.workspace = true

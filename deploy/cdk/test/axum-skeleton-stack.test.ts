@@ -7,26 +7,26 @@ import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import {
   API_PORT,
-  Axum1Stack,
-  type Axum1StackProps,
+  AxumSkeletonStack,
+  type AxumSkeletonStackProps,
   HEADER_READ_TIMEOUT,
   IDLE_TIMEOUT,
   PROBE_PORT,
   SHUTDOWN_DELAY,
   SHUTDOWN_TIMEOUT,
   STOP_TIMEOUT,
-} from "../lib/axum-1-stack.ts";
+} from "../lib/axum-skeleton-stack.ts";
 
-const PROPS: Axum1StackProps = {
+const PROPS: AxumSkeletonStackProps = {
   env: { account: "000000000000", region: "ap-southeast-2" },
-  name: "axum-1",
+  name: "axum-skeleton",
   vpcId: "vpc-0abc",
   zoneName: "example.test",
   hostname: "api.example.test",
 };
 
-function synth(overrides: Partial<Axum1StackProps> = {}): Template {
-  return Template.fromStack(new Axum1Stack(new App(), "Axum1", { ...PROPS, ...overrides }));
+function synth(overrides: Partial<AxumSkeletonStackProps> = {}): Template {
+  return Template.fromStack(new AxumSkeletonStack(new App(), "AxumSkeleton", { ...PROPS, ...overrides }));
 }
 
 describe("the timings", () => {
@@ -70,11 +70,11 @@ describe("the stack", () => {
             { ContainerPort: API_PORT, Protocol: "tcp" },
             { ContainerPort: PROBE_PORT, Protocol: "tcp" },
           ],
-          HealthCheck: Match.objectLike({ Command: ["CMD", "/usr/local/bin/axum-1", "ready"] }),
+          HealthCheck: Match.objectLike({ Command: ["CMD", "/usr/local/bin/axum-skeleton", "ready"] }),
           Environment: Match.arrayWith([
-            { Name: "AXUM_1_HEADER_READ_TIMEOUT", Value: String(HEADER_READ_TIMEOUT) },
-            { Name: "AXUM_1_SHUTDOWN_DELAY", Value: String(SHUTDOWN_DELAY) },
-            { Name: "AXUM_1_SHUTDOWN_TIMEOUT", Value: String(SHUTDOWN_TIMEOUT) },
+            { Name: "AXUM_SKELETON_HEADER_READ_TIMEOUT", Value: String(HEADER_READ_TIMEOUT) },
+            { Name: "AXUM_SKELETON_SHUTDOWN_DELAY", Value: String(SHUTDOWN_DELAY) },
+            { Name: "AXUM_SKELETON_SHUTDOWN_TIMEOUT", Value: String(SHUTDOWN_TIMEOUT) },
           ]),
         }),
       ],
@@ -147,7 +147,7 @@ describe("the stack", () => {
 
   test("makes a repository whose tags never move", () => {
     template.hasResourceProperties("AWS::ECR::Repository", {
-      RepositoryName: "axum-1/api",
+      RepositoryName: "axum-skeleton/api",
       ImageTagMutability: "IMMUTABLE",
     });
     template.hasOutput("RepositoryUrl", {});
@@ -156,10 +156,10 @@ describe("the stack", () => {
 
 describe("the inputs", () => {
   test("an image from elsewhere needs no repository", () => {
-    const template = synth({ image: "registry.example/axum-1@sha256:abc" });
+    const template = synth({ image: "registry.example/axum-skeleton@sha256:abc" });
     template.resourceCountIs("AWS::ECR::Repository", 0);
     template.hasResourceProperties("AWS::ECS::TaskDefinition", {
-      ContainerDefinitions: [Match.objectLike({ Image: "registry.example/axum-1@sha256:abc" })],
+      ContainerDefinitions: [Match.objectLike({ Image: "registry.example/axum-skeleton@sha256:abc" })],
     });
   });
 

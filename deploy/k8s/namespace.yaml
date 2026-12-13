@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: axum-1
+  name: axum-skeleton
   labels:
     # Pin `enforce` so a cluster upgrade does not reject unchanged pods.
     # `audit` and `warn` use the latest restricted standard to report what
