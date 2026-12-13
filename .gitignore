@@ -3,6 +3,8 @@ node_modules
 .agents
 .codemap
 .serena
+# Local state of the worktree tool, with paths of one machine.
+.worktools
 
 # OpenTofu, in deploy/tofu. The lock files are tracked: `just tofu-check`
 # refuses a provider version that they do not name.

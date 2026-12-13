@@ -2,6 +2,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Tools leave this folder behind, and the glob above would read it as a member.
+exclude = ["crates/.codemap"]
 # No `default-members`: a plain `cargo test` or `cargo clippy` must cover every
 # member. `cargo run` still finds the one binary in the workspace.
 
